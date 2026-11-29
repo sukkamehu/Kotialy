@@ -123,7 +123,130 @@ export interface VictronStatus {
     batteryLifeState: number | null;
     maxChargePower: number | null;
     maxDischargePower: number | null;
+    maxFeedInPower?: number | null;
+    preventFeedback?: number | null;
     dynamicEssMode: number | null;
   };
   ts: number;
+}
+
+export type VictronOptimizerAction = 'CHARGE' | 'FEED_IN' | 'SELF_CONSUME' | 'HOLD';
+
+export interface VictronOptimizerConfig {
+  enabled: boolean;
+  dryRun: boolean;
+  allowGridFeedIn: boolean;
+  preferNightCharging: boolean;
+  minSocPct: number;
+  targetChargeSocPct: number;
+  maxChargePowerW: number;
+  maxDischargePowerW: number;
+  maxFeedInPowerW: number;
+  roundTripEfficiency: number;
+  batteryWearCentsKwh: number;
+  sellFeeCentsKwh: number;
+  minFeedInSpotCents: number;
+  nightStartHour: number;
+  nightEndHour: number;
+  baseHouseLoadKw: number;
+  gridSetpointW: number;
+}
+
+export interface VictronOptimizerEssPayload {
+  minSocLimit: number;
+  maxChargePower: number;
+  maxDischargePower: number;
+  maxFeedInPower: number;
+  preventFeedback: number;
+  acPowerSetPoint: number;
+}
+
+export interface VictronOptimizerSlot {
+  startTime: number;
+  endTime: number;
+  hour: number;
+  isCurrent: boolean;
+  isNight: boolean;
+  spotVat0Cents: number;
+  spotWithVatCents: number;
+  transferCents: number;
+  buyPriceCents: number;
+  sellPriceCents: number;
+  outdoorTempC: number | null;
+  estimatedLoadKw: number;
+  action: VictronOptimizerAction;
+  actionLabel: string;
+  actionShortLabel: string;
+  actionColor: string;
+  plannedPowerW: number;
+  gridChargeKwh: number;
+  selfConsumeKwh: number;
+  feedInKwh: number;
+  socStart: number;
+  socEnd: number;
+  reason: string;
+}
+
+export interface VictronOptimizerWindow {
+  startTime: number;
+  endTime: number;
+  hours: number;
+  totalKwh: number;
+  avgPriceCents: number;
+}
+
+export interface VictronOptimizerPlan {
+  computedAt: number;
+  config: VictronOptimizerConfig;
+  hardware: {
+    capacityKwh: number;
+    currentSoc: number;
+    phases: number;
+    currentLimitA: number | null;
+    effectiveMaxChargeW: number;
+    effectiveMaxDischargeW: number;
+    effectiveMaxFeedInW: number;
+    hwChargeCapReason: string | null;
+  };
+  horizonHours: number;
+  hasTomorrowPrices: boolean;
+  currentQuarterSpotVat0Cents: number | null;
+  currentDirective: {
+    action: VictronOptimizerAction;
+    actionLabel: string;
+    actionShortLabel?: string;
+    actionColor?: string;
+    plannedPowerW: number;
+    reason: string;
+    safetyOverride?: string | null;
+    essPayload: VictronOptimizerEssPayload;
+    spotVat0Cents: number | null;
+    buyPriceCents: number | null;
+    sellPriceCents: number | null;
+  };
+  execution: {
+    state: 'INIT' | 'DRY_RUN' | 'ACTIVE' | 'LOCKED_READ_ONLY' | 'OFFLINE' | 'DISABLED' | 'ERROR';
+    ts: number | null;
+    appliedWrites: Array<{ topic: string; value: number }>;
+    message: string;
+    safetyOverride: string | null;
+  };
+  summary: {
+    totalChargeKwh: number;
+    totalSelfConsumeKwh: number;
+    totalFeedInKwh: number;
+    avgChargeBuyPriceCents: number | null;
+    avgFeedInSellPriceCents: number | null;
+    avgSelfConsumeSavedCents: number | null;
+    baselineCostEur: number;
+    optimizedCostEur: number;
+    estimatedNetSavingsEur: number;
+    estimatedFeedInRevenueEur: number;
+    nextChargeWindow: VictronOptimizerWindow | null;
+    nextFeedInWindow: VictronOptimizerWindow | null;
+    breakevenFeedInSpotCents: number | null;
+    avgOutdoorTempC: number | null;
+    totalForecastLoadKwh: number;
+  };
+  slots: VictronOptimizerSlot[];
 }

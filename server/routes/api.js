@@ -866,9 +866,14 @@ router.post('/costs/settings', requireAdmin, express.json(), (req, res) => {
   // Recalculate recent history with new price settings
   costCalculator.recalculateRecentDays(30);
 
-  // Trigger APC evaluation with updated prices
+  // Trigger APC & Victron ESS optimizer evaluation with updated prices
   try {
     apcService.evaluate();
+  } catch (err) {
+    // ignore
+  }
+  try {
+    victronEssOptimizer.evaluate();
   } catch (err) {
     // ignore
   }
@@ -2166,6 +2171,7 @@ router.post('/outdoor-lights/override', requireAdmin, express.json(), async (req
 // ─── Victron Energy (Venus OS) Routes ────────────────────────────────────────
 
 const victronClient = require('../victron-client');
+const victronEssOptimizer = require('../victron-ess-optimizer');
 
 /**
  * GET /api/victron/status
@@ -2186,6 +2192,11 @@ router.get('/victron/status', (req, res) => {
 router.post('/victron/settings', requireAdmin, express.json(), (req, res) => {
   try {
     const status = victronClient.updateSettings(req.body || {});
+    try {
+      victronEssOptimizer.evaluate();
+    } catch {
+      // ignore
+    }
     res.json({ ok: true, status });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -2202,6 +2213,45 @@ router.post('/victron/ess', requireAdmin, express.json(), (req, res) => {
     res.json(result);
   } catch (err) {
     res.status(err.statusCode || 500).json({ error: err.message });
+  }
+});
+
+/**
+ * GET /api/victron/optimizer
+ * Returns the computed 24-48h Victron ESS spot-price charging & grid feed-in plan,
+ * economic summary, weather-derived load forecast, and current execution directive.
+ */
+router.get('/victron/optimizer', (req, res) => {
+  try {
+    res.json(victronEssOptimizer.getPlan());
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+/**
+ * POST /api/victron/optimizer/settings
+ * Update ESS optimizer parameters (dryRun, allowGridFeedIn, minSocPct, targetChargeSocPct, powers, thresholds).
+ */
+router.post('/victron/optimizer/settings', requireAdmin, express.json(), (req, res) => {
+  try {
+    const plan = victronEssOptimizer.updateSettings(req.body || {});
+    res.json({ ok: true, plan });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+/**
+ * POST /api/victron/optimizer/recompute
+ * Force immediate recomputation & evaluation of the Victron ESS plan.
+ */
+router.post('/victron/optimizer/recompute', requireAdmin, (req, res) => {
+  try {
+    const plan = victronEssOptimizer.evaluate();
+    res.json({ ok: true, plan });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
   }
 });
 

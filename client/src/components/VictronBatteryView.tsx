@@ -1,5 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useVictron } from '../hooks/useVictron';
+import { SubTabBar } from './SubTabBar';
+import { VictronEssOptimizerPanel } from './VictronEssOptimizerPanel';
 import type { TrendTopicTarget } from './VariableTrendModal';
 
 interface VictronBatteryViewProps {
@@ -28,6 +30,7 @@ export const VictronBatteryView: React.FC<VictronBatteryViewProps> = ({
 }) => {
   const { status, loading, saving, error, refresh, updateSettings, sendEssControl } = useVictron();
   const [showSettings, setShowSettings] = useState(false);
+  const [activeView, setActiveView] = useState<'optimizer' | 'hardware'>('optimizer');
 
   // Connection & Safety Settings form
   const [hostInput, setHostInput] = useState('192.168.68.84');
@@ -415,6 +418,36 @@ export const VictronBatteryView: React.FC<VictronBatteryViewProps> = ({
         </div>
       </div>
 
+      {/* Sub-navigation between Smart ESS Spot Optimizer and Hardware / BMS Details */}
+      <SubTabBar<'optimizer' | 'hardware'>
+        activeTab={activeView}
+        onSelect={setActiveView}
+        ariaLabel="Victron-näkymät"
+        tabs={[
+          {
+            id: 'optimizer',
+            icon: '🤖',
+            label: 'Pörssiohjaus & Verkkoon syöttö',
+            accentColor: '#c084fc',
+          },
+          {
+            id: 'hardware',
+            icon: '🔋',
+            label: 'Akusto, Invertteri & ESS-rekisterit',
+            badge: soc !== null ? `${soc.toFixed(0)}%` : undefined,
+            accentColor: '#4ade80',
+          },
+        ]}
+      />
+
+      {activeView === 'optimizer' ? (
+        <VictronEssOptimizerPanel
+          victronStatus={status}
+          readOnly={readOnly}
+          onUnlockControl={handleToggleControl}
+        />
+      ) : (
+      <>
       {/* Row 2: Detailed Battery BMS Card + Inverter & Grid Card */}
       <div className="dashboard-grid dashboard-grid-sub">
         {/* Card A: Battery Bank & Cell-Level BMS */}
@@ -792,6 +825,8 @@ export const VictronBatteryView: React.FC<VictronBatteryViewProps> = ({
           )}
         </div>
       </div>
+      </>
+      )}
     </div>
   );
 };

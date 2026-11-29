@@ -1,0 +1,989 @@
+/**
+ * Victron ESS Spot-Price & Forecast Optimizer for Kotiäly
+ *
+ * Computes a globally optimal 24-48h battery charge / hold / self-consume / grid feed-in schedule
+ * using Backward Dynamic Programming (Bellman DP) over:
+ *  - Nord Pool FI 15-min / hourly spot prices (VAT 0% for selling, VAT-inc + margin + day/night transfer for buying)
+ *  - MET Norway hourly outdoor temperature forecast (VILP heating + household consumption demand model)
+ *  - Live Victron Venus OS battery SoC, installed capacity (~32.2 kWh), inverter phase/current limits, and BMS safety states
+ *
+ * SAFETY BY DESIGN:
+ *  - Defaults to `dryRun: true` (simulation / planning preview only).
+ *  - Even if `dryRun: false`, all Venus OS writes are strictly gated by `victron-client.js` `controlEnabled === true`.
+ *  - Enforces LiFePO4 cold-temp charge protection (< 2 °C), BMS alarm/block checks, and minSoC floor protection.
+ */
+
+const db = require('./db');
+const nordpoolClient = require('./nordpool-client');
+const weatherClient = require('./weather-client');
+const victronClient = require('./victron-client');
+
+const DEFAULT_CONFIG = {
+  enabled: true,
+  dryRun: true, // Simulation mode until user explicitly activates live control
+  allowGridFeedIn: true,
+  preferNightCharging: true,
+  minSocPct: 15,
+  targetChargeSocPct: 95,
+  maxChargePowerW: 3500,
+  maxDischargePowerW: 4000,
+  maxFeedInPowerW: 3500,
+  roundTripEfficiency: 0.88,
+  batteryWearCentsKwh: 1.5,
+  sellFeeCentsKwh: 0.25,
+  minFeedInSpotCents: 12.0, // Minimum VAT-0 spot price (snt/kWh) before exporting to grid
+  nightStartHour: 22,
+  nightEndHour: 7,
+  baseHouseLoadKw: 0.55, // Non-heating household baseline load (kW)
+  gridSetpointW: 50, // Standard Victron ESS grid setpoint for HOLD / SELF_CONSUME
+};
+
+const ACTION_META = {
+  CHARGE: { label: 'Lataus verkosta', shortLabel: 'Lataus', color: '#4ade80' },
+  FEED_IN: { label: 'Verkkoon syöttö (Myynti)', shortLabel: 'Myynti', color: '#c084fc' },
+  SELF_CONSUME: { label: 'Oma käyttö (Purku)', shortLabel: 'Purku', color: '#fb923c' },
+  HOLD: { label: 'Lepo / Säästö', shortLabel: 'Lepo', color: '#64748b' },
+};
+
+let wsBroadcastFn = null;
+let evalTimer = null;
+let lastPlan = null;
+let lastAppliedSignature = null;
+let lastExecution = {
+  state: 'INIT',
+  ts: null,
+  appliedWrites: [],
+  message: 'Alustetaan optimoijaa...',
+  safetyOverride: null,
+};
+
+function round(val, dec = 2) {
+  if (val === null || val === undefined || !isFinite(val)) return 0;
+  const f = Math.pow(10, dec);
+  return Math.round(val * f) / f;
+}
+
+function parseBool(raw, fallback) {
+  if (raw === undefined || raw === null || raw === '') return fallback;
+  return raw === '1' || raw === 'true' || raw === true;
+}
+
+function parseNum(raw, fallback, min = -Infinity, max = Infinity) {
+  if (raw === undefined || raw === null || raw === '') return fallback;
+  const n = Number(raw);
+  if (!isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, n));
+}
+
+function getConfig() {
+  const s = db.getVictronSettings();
+  return {
+    enabled: parseBool(s.opt_enabled, DEFAULT_CONFIG.enabled),
+    dryRun: parseBool(s.opt_dry_run, DEFAULT_CONFIG.dryRun),
+    allowGridFeedIn: parseBool(s.opt_allow_feed_in, DEFAULT_CONFIG.allowGridFeedIn),
+    preferNightCharging: parseBool(s.opt_prefer_night_charging, DEFAULT_CONFIG.preferNightCharging),
+    minSocPct: parseNum(s.opt_min_soc_pct, DEFAULT_CONFIG.minSocPct, 5, 80),
+    targetChargeSocPct: parseNum(s.opt_target_charge_soc_pct, DEFAULT_CONFIG.targetChargeSocPct, 30, 100),
+    maxChargePowerW: parseNum(s.opt_max_charge_w, DEFAULT_CONFIG.maxChargePowerW, 500, 15000),
+    maxDischargePowerW: parseNum(s.opt_max_discharge_w, DEFAULT_CONFIG.maxDischargePowerW, 500, 15000),
+    maxFeedInPowerW: parseNum(s.opt_max_feed_in_w, DEFAULT_CONFIG.maxFeedInPowerW, 0, 15000),
+    roundTripEfficiency: parseNum(s.opt_round_trip_eff, DEFAULT_CONFIG.roundTripEfficiency, 0.7, 0.98),
+    batteryWearCentsKwh: parseNum(s.opt_battery_wear_cents, DEFAULT_CONFIG.batteryWearCentsKwh, 0, 15),
+    sellFeeCentsKwh: parseNum(s.opt_sell_fee_cents, DEFAULT_CONFIG.sellFeeCentsKwh, 0, 5),
+    minFeedInSpotCents: parseNum(s.opt_min_feed_in_spot_cents, DEFAULT_CONFIG.minFeedInSpotCents, 0, 100),
+    nightStartHour: parseNum(s.opt_night_start_hour, DEFAULT_CONFIG.nightStartHour, 0, 23),
+    nightEndHour: parseNum(s.opt_night_end_hour, DEFAULT_CONFIG.nightEndHour, 0, 23),
+    baseHouseLoadKw: parseNum(s.opt_base_load_kw, DEFAULT_CONFIG.baseHouseLoadKw, 0.1, 5.0),
+    gridSetpointW: parseNum(s.opt_grid_setpoint_w, DEFAULT_CONFIG.gridSetpointW, 0, 500),
+  };
+}
+
+function isNightHour(hour, startH = 22, endH = 7) {
+  if (startH > endH) return hour >= startH || hour < endH;
+  return hour >= startH && hour < endH;
+}
+
+/**
+ * Estimate hourly house electric consumption (kW) from outdoor temperature + diurnal household curve.
+ * Matches Kotiäly's VILP heat-loss & COP curve used across the dashboard.
+ */
+function estimateHouseLoadKw(outdoorTempC, hour, baseHouseLoadKw) {
+  // Diurnal multiplier for household appliances (lights, cooking, electronics)
+  let diurnalFactor = 1.0;
+  if (hour >= 0 && hour < 6) diurnalFactor = 0.65;
+  else if (hour >= 7 && hour < 10) diurnalFactor = 1.25;
+  else if (hour >= 16 && hour < 21) diurnalFactor = 1.45;
+  else if (hour >= 22) diurnalFactor = 0.85;
+
+  const baseKw = baseHouseLoadKw * diurnalFactor;
+
+  // VILP heating + DHW electrical demand estimation
+  let heatingKw = 0;
+  if (outdoorTempC !== null && outdoorTempC !== undefined && isFinite(outdoorTempC)) {
+    const heatDemandKw = Math.max(0, (17 - outdoorTempC) * 0.214);
+    const estCop = Math.max(1.5, Math.min(4.6, 2.8 + outdoorTempC * 0.08));
+    heatingKw = heatDemandKw / estCop;
+  } else {
+    heatingKw = 0.8; // Conservative fallback if weather forecast missing
+  }
+
+  // DHW average ~0.15 kW (mostly heated during cheap hours by APC, gentle background average)
+  const dhwKw = 0.12;
+  return round(Math.max(0.25, baseKw + heatingKw + dhwKw), 2);
+}
+
+/**
+ * Compute full buying cost (snt/kWh) and selling revenue (snt/kWh) for a given timestamp & VAT-0 spot price (snt/kWh).
+ */
+function computeTariffPrices(spotVat0Cents, timestampMs, costSettings, optCfg) {
+  const vatMult = 1 + (Number(costSettings.vat_percent) || 25.5) / 100;
+  const marginCents = Number(costSettings.margin_cents_kwh ?? 0.286);
+  const hour = new Date(timestampMs).getHours();
+  const night = isNightHour(hour, optCfg.nightStartHour, optCfg.nightEndHour);
+
+  let transferCents;
+  if (costSettings.transfer_mode === 'day_night') {
+    transferCents = night
+      ? Number(costSettings.transfer_night_cents_kwh ?? 3.12)
+      : Number(costSettings.transfer_day_cents_kwh ?? 5.11);
+  } else {
+    transferCents = Number(costSettings.transfer_cents_kwh ?? 4.5);
+  }
+
+  // Finnish retail buying price: VAT-inc spot + retailer margin + grid transfer
+  const spotWithVatCents = spotVat0Cents * vatMult;
+  const buyPriceCents = spotWithVatCents + marginCents + transferCents;
+
+  // Finnish microproduction selling revenue: VAT 0% spot - seller fee
+  const sellPriceCents = spotVat0Cents - optCfg.sellFeeCentsKwh;
+
+  return {
+    hour,
+    isNight: night,
+    spotVat0Cents: round(spotVat0Cents, 2),
+    spotWithVatCents: round(spotWithVatCents, 2),
+    transferCents: round(transferCents, 2),
+    buyPriceCents: round(buyPriceCents, 2),
+    sellPriceCents: round(sellPriceCents, 2),
+  };
+}
+
+/**
+ * Determine effective hardware power caps from live Victron telemetry + user optimizer config.
+ */
+function getEffectiveHardwareLimits(victronStatus, cfg) {
+  const capacityKwh = victronStatus?.battery?.estimatedCapacityKwh || 32.2;
+  const currentSoc = victronStatus?.battery?.soc ?? 50;
+
+  const inv = victronStatus?.inverter;
+  const phases = inv?.phases || 1;
+  const currentLimitA = inv?.currentLimitA || null;
+  const nominalW = inv?.nominalPowerW || null;
+
+  // Respect live AC-in current limit (e.g. 10A 1-phase test setup ~2100 W -> scales automatically when 3-phase / higher A tomorrow)
+  let hwChargeCapW = cfg.maxChargePowerW;
+  let hwChargeCapReason = null;
+  if (currentLimitA !== null && currentLimitA > 0) {
+    const acInCapW = Math.round(currentLimitA * 230 * phases * 0.9);
+    if (acInCapW < hwChargeCapW) {
+      hwChargeCapW = Math.max(500, acInCapW);
+      hwChargeCapReason = `AC-in virtaraja ${currentLimitA} A (${phases}-vaihe, ~${(hwChargeCapW / 1000).toFixed(1)} kW)`;
+    }
+  }
+
+  let hwDischargeCapW = cfg.maxDischargePowerW;
+  if (nominalW !== null && nominalW > 0 && nominalW * phases < hwDischargeCapW) {
+    hwDischargeCapW = Math.round(nominalW * phases);
+  }
+
+  const hwFeedInCapW = Math.min(cfg.maxFeedInPowerW, hwDischargeCapW);
+
+  return {
+    capacityKwh,
+    currentSoc,
+    phases,
+    currentLimitA,
+    effectiveMaxChargeW: hwChargeCapW,
+    effectiveMaxDischargeW: hwDischargeCapW,
+    effectiveMaxFeedInW: hwFeedInCapW,
+    hwChargeCapReason,
+  };
+}
+
+/**
+ * Build Venus OS register payload for a given optimizer action.
+ */
+function buildEssPayloadForAction(action, powerW, cfg, hw) {
+  const minSoc = Math.round(cfg.minSocPct);
+  const targetSoc = Math.round(cfg.targetChargeSocPct);
+  const gridSp = Math.round(cfg.gridSetpointW);
+
+  switch (action) {
+    case 'CHARGE':
+      return {
+        minSocLimit: targetSoc,
+        maxChargePower: Math.round(Math.min(powerW || hw.effectiveMaxChargeW, hw.effectiveMaxChargeW)),
+        maxDischargePower: 0,
+        maxFeedInPower: 0,
+        preventFeedback: 1,
+        acPowerSetPoint: gridSp,
+      };
+    case 'FEED_IN': {
+      const exportW = Math.round(Math.min(powerW || hw.effectiveMaxFeedInW, hw.effectiveMaxFeedInW));
+      return {
+        minSocLimit: minSoc,
+        maxChargePower: 0,
+        maxDischargePower: Math.round(hw.effectiveMaxDischargeW),
+        maxFeedInPower: exportW,
+        preventFeedback: 0,
+        acPowerSetPoint: -Math.abs(exportW),
+      };
+    }
+    case 'SELF_CONSUME':
+      return {
+        minSocLimit: minSoc,
+        maxChargePower: 0,
+        maxDischargePower: Math.round(hw.effectiveMaxDischargeW),
+        maxFeedInPower: 0,
+        preventFeedback: 1,
+        acPowerSetPoint: gridSp,
+      };
+    case 'HOLD':
+    default:
+      return {
+        minSocLimit: minSoc,
+        maxChargePower: 0,
+        maxDischargePower: 0,
+        maxFeedInPower: 0,
+        preventFeedback: 1,
+        acPowerSetPoint: gridSp,
+      };
+  }
+}
+
+/**
+ * Core Backward Dynamic Programming (Bellman) ESS Optimizer.
+ * Minimizes total net electricity cost (buy cost - feed-in revenue + battery wear) over all available forecast hours.
+ */
+function computePlan() {
+  const cfg = getConfig();
+  const costSettings = db.getCostSettings();
+  const victronStatus = victronClient.getStatus();
+  const hw = getEffectiveHardwareLimits(victronStatus, cfg);
+
+  const now = Date.now();
+  const currentHourStart = Math.floor(now / 3600000) * 3600000;
+  const horizonEnd = currentHourStart + 48 * 3600000;
+
+  // Fetch Nord Pool 15-min spot prices & weather forecast
+  const rawPrices = nordpoolClient.getPrices(currentHourStart, horizonEnd);
+  const weatherRows = weatherClient.getForecast(currentHourStart - 3600000, horizonEnd + 3600000);
+  const currentQuarter = nordpoolClient.getCurrentPrice();
+
+  // Map weather forecast by hour start timestamp
+  const weatherByHour = new Map();
+  for (const w of weatherRows) {
+    const hKey = Math.floor(w.time / 3600000) * 3600000;
+    if (!weatherByHour.has(hKey)) {
+      weatherByHour.set(hKey, w);
+    }
+  }
+
+  // Group 15-min Nord Pool prices into hourly planning slots
+  const hourBuckets = new Map();
+  for (const p of rawPrices) {
+    const hKey = Math.floor(p.start_time / 3600000) * 3600000;
+    if (!hourBuckets.has(hKey)) {
+      hourBuckets.set(hKey, []);
+    }
+    hourBuckets.get(hKey).push(p);
+  }
+
+  const sortedHours = Array.from(hourBuckets.keys()).sort((a, b) => a - b);
+
+  // Check if tomorrow's Nord Pool prices are already published
+  const tomorrowMidnight = new Date();
+  tomorrowMidnight.setHours(24, 0, 0, 0);
+  const hasTomorrowPrices = sortedHours.some((ts) => ts >= tomorrowMidnight.getTime() + 6 * 3600000);
+
+  if (sortedHours.length === 0) {
+    const fallbackDirective = {
+      action: 'HOLD',
+      actionLabel: ACTION_META.HOLD.label,
+      plannedPowerW: 0,
+      reason: 'Nord Pool -pörssisähköhintoja ei ole vielä saatavilla — odotetaan hintadataa.',
+      essPayload: buildEssPayloadForAction('HOLD', 0, cfg, hw),
+      spotVat0Cents: null,
+      buyPriceCents: null,
+      sellPriceCents: null,
+    };
+    const emptyPlan = {
+      computedAt: now,
+      config: cfg,
+      hardware: hw,
+      horizonHours: 0,
+      hasTomorrowPrices: false,
+      currentQuarterSpotVat0Cents: currentQuarter ? round(currentQuarter.price / 10, 2) : null,
+      currentDirective: fallbackDirective,
+      execution: lastExecution,
+      summary: {
+        totalChargeKwh: 0,
+        totalSelfConsumeKwh: 0,
+        totalFeedInKwh: 0,
+        avgChargeBuyPriceCents: null,
+        avgFeedInSellPriceCents: null,
+        avgSelfConsumeSavedCents: null,
+        baselineCostEur: 0,
+        optimizedCostEur: 0,
+        estimatedNetSavingsEur: 0,
+        estimatedFeedInRevenueEur: 0,
+        nextChargeWindow: null,
+        nextFeedInWindow: null,
+        breakevenFeedInSpotCents: null,
+        avgOutdoorTempC: null,
+        totalForecastLoadKwh: 0,
+      },
+      slots: [],
+    };
+    lastPlan = emptyPlan;
+    return emptyPlan;
+  }
+
+  // Build hourly slot inputs
+  const slotsInput = sortedHours.map((hTs, idx) => {
+    const quarters = hourBuckets.get(hTs);
+    // For current hour (idx 0), average remaining quarters so we react to current 15-min price
+    const relevantQuarters =
+      idx === 0
+        ? quarters.filter((q) => q.end_time > now)
+        : quarters;
+    const usedQuarters = relevantQuarters.length > 0 ? relevantQuarters : quarters;
+    const avgEurMwh = usedQuarters.reduce((acc, q) => acc + q.price, 0) / usedQuarters.length;
+    const spotVat0Cents = avgEurMwh / 10; // EUR/MWh -> snt/kWh (VAT 0%)
+
+    const tariff = computeTariffPrices(spotVat0Cents, hTs, costSettings, cfg);
+
+    // Closest weather hour
+    let weather = weatherByHour.get(hTs);
+    if (!weather) {
+      // Fallback to nearest available weather point within +/- 3h
+      let bestDiff = Infinity;
+      for (const w of weatherRows) {
+        const diff = Math.abs(w.time - hTs);
+        if (diff < bestDiff && diff <= 4 * 3600000) {
+          bestDiff = diff;
+          weather = w;
+        }
+      }
+    }
+    const outdoorTempC = weather ? round(weather.temperature, 1) : null;
+    let estimatedLoadKw = estimateHouseLoadKw(outdoorTempC, tariff.hour, cfg.baseHouseLoadKw);
+
+    // Gently blend live measured consumption into the current hour (idx === 0)
+    if (idx === 0 && victronStatus?.connected && victronStatus.system?.acConsumptionPower > 50) {
+      const liveKw = victronStatus.system.acConsumptionPower / 1000;
+      estimatedLoadKw = round(liveKw * 0.6 + estimatedLoadKw * 0.4, 2);
+    }
+
+    return {
+      startTime: hTs,
+      endTime: hTs + 3600000,
+      isCurrent: idx === 0,
+      ...tariff,
+      outdoorTempC,
+      weatherSymbol: weather?.symbol || null,
+      estimatedLoadKw,
+      durationHours: 1.0,
+    };
+  });
+
+  // ── Backward Dynamic Programming (Bellman) ──────────────────────────────────
+  const T = slotsInput.length;
+  const capacityKwh = Math.max(5, hw.capacityKwh);
+  const minSoc = Math.min(cfg.minSocPct, cfg.targetChargeSocPct - 5);
+  const maxSoc = Math.max(cfg.targetChargeSocPct, minSoc + 5);
+
+  // Discretize SoC in 1% steps (e.g., 15%..95% -> 81 states, ~0.32 kWh precision on 32.2 kWh bank)
+  const SOC_STEP = 1;
+  const socGrid = [];
+  for (let s = minSoc; s <= maxSoc; s += SOC_STEP) {
+    socGrid.push(s);
+  }
+  if (socGrid[socGrid.length - 1] < maxSoc) {
+    socGrid.push(maxSoc);
+  }
+  const S = socGrid.length;
+  const kwhPerSocPct = capacityKwh / 100;
+  const halfStepAcKwh = kwhPerSocPct * SOC_STEP * 0.55;
+
+  const etaCh = Math.sqrt(cfg.roundTripEfficiency);
+  const etaDis = Math.sqrt(cfg.roundTripEfficiency);
+  const halfWear = cfg.batteryWearCentsKwh / 2;
+  const maxChargeKw = hw.effectiveMaxChargeW / 1000;
+  const maxDischargeKw = hw.effectiveMaxDischargeW / 1000;
+  const maxFeedInKw = hw.effectiveMaxFeedInW / 1000;
+  const nightBonusCents = cfg.preferNightCharging ? 0.35 : 0;
+
+  // Estimate replacement value of stored energy at the end of the horizon (terminal condition)
+  // Uses average of cheapest 25% of buy prices in horizon so battery doesn't dump charge cheaply at horizon end
+  const sortedBuyPrices = [...slotsInput].map((s) => s.buyPriceCents).sort((a, b) => a - b);
+  const cheapCount = Math.max(1, Math.ceil(sortedBuyPrices.length * 0.25));
+  const avgCheapBuyCents =
+    sortedBuyPrices.slice(0, cheapCount).reduce((a, b) => a + b, 0) / cheapCount;
+  // Terminal value per kWh stored in battery (snt/kWh)
+  const terminalEnergyValueCents = avgCheapBuyCents / etaCh + halfWear;
+
+  // dp[t][i] = minimum net cost (cents) from hour t to T starting at socGrid[i]
+  const dp = Array.from({ length: T + 1 }, () => new Float64Array(S).fill(Infinity));
+  const choice = Array.from({ length: T }, () => new Array(S).fill(null));
+
+  // Base case at t = T: reward remaining stored energy above minSoc
+  for (let i = 0; i < S; i++) {
+    const storedAboveMinKwh = (socGrid[i] - minSoc) * kwhPerSocPct;
+    dp[T][i] = -storedAboveMinKwh * terminalEnergyValueCents;
+  }
+
+  // Backward induction: t = T - 1 down to 0
+  for (let t = T - 1; t >= 0; t--) {
+    const slot = slotsInput[t];
+    const loadKwh = slot.estimatedLoadKw;
+    const buyC = slot.buyPriceCents;
+    const sellC = slot.sellPriceCents;
+    const canFeedIn =
+      cfg.allowGridFeedIn &&
+      maxFeedInKw >= 0.2 &&
+      slot.spotVat0Cents >= cfg.minFeedInSpotCents &&
+      sellC > 0;
+
+    // Subtle preference for charging during night window (tie-breaker on top of night transfer savings)
+    const chargeEffectiveBuyC = slot.isNight ? buyC - nightBonusCents : buyC;
+
+    for (let i = 0; i < S; i++) {
+      const socStart = socGrid[i];
+      let bestCost = Infinity;
+      let bestMove = null;
+
+      for (let j = 0; j < S; j++) {
+        const socEnd = socGrid[j];
+        const deltaSoc = socEnd - socStart;
+        const deltaBattKwh = deltaSoc * kwhPerSocPct; // >0 charging, <0 discharging
+
+        if (deltaSoc === 0) {
+          // Action: HOLD (house runs from grid, battery rests)
+          const stepCost = loadKwh * buyC;
+          const total = stepCost + dp[t + 1][j];
+          if (total < bestCost) {
+            bestCost = total;
+            bestMove = {
+              nextIdx: j,
+              action: 'HOLD',
+              battDeltaKwh: 0,
+              gridChargeKwh: 0,
+              selfConsumeKwh: 0,
+              feedInKwh: 0,
+              plannedPowerW: 0,
+              realCostCents: loadKwh * buyC,
+            };
+          }
+        } else if (deltaSoc > 0) {
+          // Action: CHARGE from grid
+          const chargeAcKwh = deltaBattKwh / etaCh;
+          if (chargeAcKwh > maxChargeKw + 0.05) continue;
+
+          // Objective includes real cost + wear + gentle night tie-breaker
+          const optStepCost = (loadKwh + chargeAcKwh) * chargeEffectiveBuyC + deltaBattKwh * halfWear;
+          const realStepCost = (loadKwh + chargeAcKwh) * buyC;
+          const total = optStepCost + dp[t + 1][j];
+          if (total < bestCost) {
+            bestCost = total;
+            bestMove = {
+              nextIdx: j,
+              action: 'CHARGE',
+              battDeltaKwh: deltaBattKwh,
+              gridChargeKwh: chargeAcKwh,
+              selfConsumeKwh: 0,
+              feedInKwh: 0,
+              plannedPowerW: Math.round(Math.min(hw.effectiveMaxChargeW, chargeAcKwh * 1000)),
+              realCostCents: realStepCost,
+            };
+          }
+        } else {
+          // deltaSoc < 0 -> Discharging battery (SELF_CONSUME and/or FEED_IN)
+          const dischargedBattKwh = -deltaBattKwh;
+          const acOutputKwh = dischargedBattKwh * etaDis;
+          if (acOutputKwh > maxDischargeKw + 0.05) continue;
+
+          const selfConsumeKwh = Math.min(loadKwh, acOutputKwh);
+          const remainingLoadKwh = Math.max(0, loadKwh - selfConsumeKwh);
+          const exportKwh = Math.max(0, acOutputKwh - selfConsumeKwh);
+
+          if (exportKwh >= Math.max(halfStepAcKwh, 0.5)) {
+            // Action: FEED_IN (covers house load + exports >= 0.5 kWh surplus to grid)
+            if (!canFeedIn) continue;
+            if (exportKwh > maxFeedInKw + 0.05) continue;
+
+            const realStepCost = remainingLoadKwh * buyC - exportKwh * sellC;
+            const optStepCost = realStepCost + dischargedBattKwh * halfWear;
+            const total = optStepCost + dp[t + 1][j];
+            if (total < bestCost) {
+              bestCost = total;
+              bestMove = {
+                nextIdx: j,
+                action: 'FEED_IN',
+                battDeltaKwh: deltaBattKwh,
+                gridChargeKwh: 0,
+                selfConsumeKwh,
+                feedInKwh: exportKwh,
+                plannedPowerW: Math.round(Math.min(hw.effectiveMaxFeedInW, exportKwh * 1000)),
+                realCostCents: realStepCost,
+              };
+            }
+          } else {
+            // Action: SELF_CONSUME (covers house load only, zero grid export)
+            if (selfConsumeKwh < 0.15) continue;
+            const realStepCost = remainingLoadKwh * buyC;
+            const optStepCost = realStepCost + dischargedBattKwh * halfWear;
+            const total = optStepCost + dp[t + 1][j];
+            if (total < bestCost) {
+              bestCost = total;
+              bestMove = {
+                nextIdx: j,
+                action: 'SELF_CONSUME',
+                battDeltaKwh: deltaBattKwh,
+                gridChargeKwh: 0,
+                selfConsumeKwh,
+                feedInKwh: 0,
+                plannedPowerW: Math.round(Math.min(hw.effectiveMaxDischargeW, selfConsumeKwh * 1000)),
+                realCostCents: realStepCost,
+              };
+            }
+          }
+        }
+      }
+
+      dp[t][i] = bestCost;
+      choice[t][i] = bestMove;
+    }
+  }
+
+  // Forward pass from closest SoC state to live battery SoC
+  const clampedStartSoc = Math.max(minSoc, Math.min(maxSoc, hw.currentSoc));
+  let curIdx = 0;
+  let minDiff = Infinity;
+  for (let i = 0; i < S; i++) {
+    const d = Math.abs(socGrid[i] - clampedStartSoc);
+    if (d < minDiff) {
+      minDiff = d;
+      curIdx = i;
+    }
+  }
+
+  let totalChargeKwh = 0;
+  let totalSelfConsumeKwh = 0;
+  let totalFeedInKwh = 0;
+  let weightedChargePriceSum = 0;
+  let weightedFeedInPriceSum = 0;
+  let weightedSelfConsumePriceSum = 0;
+  let baselineCostCents = 0;
+  let optimizedCostCents = 0;
+  let totalFeedInRevenueCents = 0;
+  let totalLoadKwh = 0;
+  let tempSum = 0;
+  let tempCount = 0;
+
+  const planSlots = [];
+  for (let t = 0; t < T; t++) {
+    const slot = slotsInput[t];
+    const move = choice[t][curIdx] || {
+      nextIdx: curIdx,
+      action: 'HOLD',
+      battDeltaKwh: 0,
+      gridChargeKwh: 0,
+      selfConsumeKwh: 0,
+      feedInKwh: 0,
+      plannedPowerW: 0,
+      realCostCents: slot.estimatedLoadKw * slot.buyPriceCents,
+    };
+
+    const socStart = t === 0 ? round(hw.currentSoc, 1) : socGrid[curIdx];
+    const socEnd = socGrid[move.nextIdx];
+    const baseSlotCostCents = slot.estimatedLoadKw * slot.buyPriceCents;
+
+    baselineCostCents += baseSlotCostCents;
+    optimizedCostCents += move.realCostCents;
+    totalLoadKwh += slot.estimatedLoadKw;
+    if (slot.outdoorTempC !== null) {
+      tempSum += slot.outdoorTempC;
+      tempCount++;
+    }
+
+    if (move.gridChargeKwh > 0) {
+      totalChargeKwh += move.gridChargeKwh;
+      weightedChargePriceSum += move.gridChargeKwh * slot.buyPriceCents;
+    }
+    if (move.selfConsumeKwh > 0) {
+      totalSelfConsumeKwh += move.selfConsumeKwh;
+      weightedSelfConsumePriceSum += move.selfConsumeKwh * slot.buyPriceCents;
+    }
+    if (move.feedInKwh > 0) {
+      totalFeedInKwh += move.feedInKwh;
+      weightedFeedInPriceSum += move.feedInKwh * slot.sellPriceCents;
+      totalFeedInRevenueCents += move.feedInKwh * slot.sellPriceCents;
+    }
+
+    // Clear Finnish explanation per slot
+    let reason = '';
+    if (move.action === 'CHARGE') {
+      reason = slot.isNight
+        ? `Edullinen yötunti (osto ${slot.buyPriceCents.toFixed(1)} snt, yösiirto ${slot.transferCents.toFixed(2)} snt) — ladataan ${round(move.gridChargeKwh, 1)} kWh`
+        : `Edullinen pörssitunti (osto ${slot.buyPriceCents.toFixed(1)} snt) — hyödynnetään halpa latausikkuna (+${round(move.gridChargeKwh, 1)} kWh)`;
+    } else if (move.action === 'FEED_IN') {
+      reason = `Hintapiikki! Syötetään verkkoon ${round(move.feedInKwh, 1)} kWh (${slot.sellPriceCents.toFixed(1)} snt/kWh) + katetaan oma kuorma (${round(move.selfConsumeKwh, 1)} kWh)`;
+    } else if (move.action === 'SELF_CONSUME') {
+      reason = `Kallis ostotunti (${slot.buyPriceCents.toFixed(1)} snt/kWh) — katetaan talon kuorma akusta (${round(move.selfConsumeKwh, 1)} kWh), säästetään siirto & ALV`;
+    } else {
+      reason =
+        socStart <= minSoc + 1
+          ? `Akku alarajalla (${minSoc}%) — odotetaan edullista latausikkunaa`
+          : `Keskitason hinta (${slot.buyPriceCents.toFixed(1)} snt/kWh) — säästetään akkua kalliimpiin tunteihin`;
+    }
+
+    planSlots.push({
+      startTime: slot.startTime,
+      endTime: slot.endTime,
+      hour: slot.hour,
+      isCurrent: slot.isCurrent,
+      isNight: slot.isNight,
+      spotVat0Cents: slot.spotVat0Cents,
+      spotWithVatCents: slot.spotWithVatCents,
+      transferCents: slot.transferCents,
+      buyPriceCents: slot.buyPriceCents,
+      sellPriceCents: slot.sellPriceCents,
+      outdoorTempC: slot.outdoorTempC,
+      estimatedLoadKw: slot.estimatedLoadKw,
+      action: move.action,
+      actionLabel: ACTION_META[move.action].label,
+      actionShortLabel: ACTION_META[move.action].shortLabel,
+      actionColor: ACTION_META[move.action].color,
+      plannedPowerW: move.plannedPowerW,
+      gridChargeKwh: round(move.gridChargeKwh, 2),
+      selfConsumeKwh: round(move.selfConsumeKwh, 2),
+      feedInKwh: round(move.feedInKwh, 2),
+      socStart: round(socStart, 1),
+      socEnd: round(socEnd, 1),
+      reason,
+    });
+
+    curIdx = move.nextIdx;
+  }
+
+  // Adjust net savings for battery SoC delta between start and end of horizon
+  const endSoc = planSlots.length > 0 ? planSlots[planSlots.length - 1].socEnd : hw.currentSoc;
+  const socDeltaKwh = (endSoc - hw.currentSoc) * kwhPerSocPct;
+  const endInventoryAdjustmentCents = socDeltaKwh * terminalEnergyValueCents;
+  const estimatedNetSavingsEur = round(
+    (baselineCostCents - optimizedCostCents + endInventoryAdjustmentCents) / 100,
+    2
+  );
+
+  // Extract contiguous next charge & next feed-in windows
+  const findNextWindow = (targetAction) => {
+    const firstIdx = planSlots.findIndex((s) => s.action === targetAction);
+    if (firstIdx === -1) return null;
+    let endIdx = firstIdx;
+    while (endIdx + 1 < planSlots.length && planSlots[endIdx + 1].action === targetAction) {
+      endIdx++;
+    }
+    const slice = planSlots.slice(firstIdx, endIdx + 1);
+    const totalKwh = slice.reduce(
+      (acc, s) => acc + (targetAction === 'CHARGE' ? s.gridChargeKwh : s.feedInKwh),
+      0
+    );
+    const avgPrice =
+      slice.reduce((acc, s) => acc + (targetAction === 'CHARGE' ? s.buyPriceCents : s.sellPriceCents), 0) /
+      slice.length;
+    return {
+      startTime: slice[0].startTime,
+      endTime: slice[slice.length - 1].endTime,
+      hours: slice.length,
+      totalKwh: round(totalKwh, 1),
+      avgPriceCents: round(avgPrice, 2),
+    };
+  };
+
+  const avgChargeBuyPriceCents =
+    totalChargeKwh > 0 ? round(weightedChargePriceSum / totalChargeKwh, 2) : null;
+  const avgFeedInSellPriceCents =
+    totalFeedInKwh > 0 ? round(weightedFeedInPriceSum / totalFeedInKwh, 2) : null;
+  const avgSelfConsumeSavedCents =
+    totalSelfConsumeKwh > 0 ? round(weightedSelfConsumePriceSum / totalSelfConsumeKwh, 2) : null;
+
+  // Breakeven VAT-0 spot price required to profitably export charged energy to the grid
+  const refChargeCost = avgChargeBuyPriceCents ?? avgCheapBuyCents;
+  const breakevenFeedInSpotCents = round(
+    refChargeCost / cfg.roundTripEfficiency + cfg.batteryWearCentsKwh + cfg.sellFeeCentsKwh,
+    2
+  );
+
+  // Current active directive (slot 0)
+  const firstSlot = planSlots[0];
+  let activeAction = firstSlot.action;
+  let activePowerW = firstSlot.plannedPowerW;
+  let activeReason = firstSlot.reason;
+  let safetyOverride = null;
+
+  // Apply real-time hardware / BMS safety overrides to current directive
+  const batt = victronStatus?.battery;
+  const sys = victronStatus?.system;
+  const criticalAlarms = [...(batt?.alarms || []), ...(victronStatus?.inverter?.alarms || [])].filter(
+    (a) => a.level === 'alarm'
+  );
+
+  if (criticalAlarms.length > 0) {
+    activeAction = 'HOLD';
+    activePowerW = 0;
+    safetyOverride = `Aktiivinen hälytys: ${criticalAlarms.map((a) => a.label).join(', ')}`;
+    activeReason = `Turvaestetty (${safetyOverride}) — pidetään lepotilassa.`;
+  } else if (activeAction === 'CHARGE' && batt?.temperature !== null && batt?.temperature < 2.0) {
+    activeAction = 'HOLD';
+    activePowerW = 0;
+    safetyOverride = `LiFePO4 kylmäsuoja (${batt.temperature} °C < 2.0 °C)`;
+    activeReason = `Akun lämpötila liian matala lataukselle (${batt.temperature} °C) — lataus estetty turvallisuussyistä.`;
+  } else if (activeAction === 'CHARGE' && sys?.chargeDisabled) {
+    activeAction = 'HOLD';
+    activePowerW = 0;
+    safetyOverride = 'BMS estää latauksen (ChargeDisabled)';
+    activeReason = 'BMS estää latauksen tällä hetkellä.';
+  } else if ((activeAction === 'FEED_IN' || activeAction === 'SELF_CONSUME') && sys?.dischargeDisabled) {
+    activeAction = 'HOLD';
+    activePowerW = 0;
+    safetyOverride = 'BMS estää purkamisen (DischargeDisabled)';
+    activeReason = 'BMS estää purkamisen tällä hetkellä.';
+  } else if (
+    (activeAction === 'FEED_IN' || activeAction === 'SELF_CONSUME') &&
+    batt?.soc !== null &&
+    batt.soc <= cfg.minSocPct + 0.5
+  ) {
+    activeAction = 'HOLD';
+    activePowerW = 0;
+    safetyOverride = `Akku alarajalla (${batt.soc}% <= ${cfg.minSocPct}%)`;
+    activeReason = `Varaustaso saavutti alarajan (${cfg.minSocPct}%) — siirrytään lepotilaan.`;
+  } else if (activeAction === 'CHARGE' && batt?.soc !== null && batt.soc >= cfg.targetChargeSocPct - 0.5) {
+    activeAction = 'HOLD';
+    activePowerW = 0;
+    activeReason = `Tavoitevaraus (${cfg.targetChargeSocPct}%) saavutettu — odotetaan seuraavaa vaihetta.`;
+  }
+
+  const essPayload = buildEssPayloadForAction(activeAction, activePowerW, cfg, hw);
+
+  const currentDirective = {
+    action: activeAction,
+    actionLabel: ACTION_META[activeAction].label,
+    actionShortLabel: ACTION_META[activeAction].shortLabel,
+    actionColor: ACTION_META[activeAction].color,
+    plannedPowerW: activePowerW,
+    reason: activeReason,
+    safetyOverride,
+    essPayload,
+    spotVat0Cents: firstSlot.spotVat0Cents,
+    buyPriceCents: firstSlot.buyPriceCents,
+    sellPriceCents: firstSlot.sellPriceCents,
+  };
+
+  const plan = {
+    computedAt: now,
+    config: cfg,
+    hardware: hw,
+    horizonHours: T,
+    hasTomorrowPrices,
+    currentQuarterSpotVat0Cents: currentQuarter ? round(currentQuarter.price / 10, 2) : firstSlot.spotVat0Cents,
+    currentDirective,
+    execution: lastExecution,
+    summary: {
+      totalChargeKwh: round(totalChargeKwh, 1),
+      totalSelfConsumeKwh: round(totalSelfConsumeKwh, 1),
+      totalFeedInKwh: round(totalFeedInKwh, 1),
+      avgChargeBuyPriceCents,
+      avgFeedInSellPriceCents,
+      avgSelfConsumeSavedCents,
+      baselineCostEur: round(baselineCostCents / 100, 2),
+      optimizedCostEur: round(optimizedCostCents / 100, 2),
+      estimatedNetSavingsEur,
+      estimatedFeedInRevenueEur: round(totalFeedInRevenueCents / 100, 2),
+      nextChargeWindow: findNextWindow('CHARGE'),
+      nextFeedInWindow: findNextWindow('FEED_IN'),
+      breakevenFeedInSpotCents,
+      avgOutdoorTempC: tempCount > 0 ? round(tempSum / tempCount, 1) : null,
+      totalForecastLoadKwh: round(totalLoadKwh, 1),
+    },
+    slots: planSlots,
+  };
+
+  lastPlan = plan;
+  return plan;
+}
+
+/**
+ * Evaluate plan and (if enabled + not dry-run + Victron control unlocked) apply ESS setpoints to Venus OS.
+ */
+function evaluate() {
+  try {
+    const plan = computePlan();
+    const cfg = plan.config;
+    const victronStatus = victronClient.getStatus();
+    const directive = plan.currentDirective;
+
+    if (!cfg.enabled) {
+      lastExecution = {
+        state: 'DISABLED',
+        ts: Date.now(),
+        appliedWrites: [],
+        message: 'ESS-optimoija on pois päältä.',
+        safetyOverride: null,
+      };
+    } else if (cfg.dryRun) {
+      lastExecution = {
+        state: 'DRY_RUN',
+        ts: Date.now(),
+        appliedWrites: [],
+        message: `Simulaatiotila: suunniteltu komento ${directive.actionLabel} (ei kirjoitusta Venus OS:lle).`,
+        safetyOverride: directive.safetyOverride,
+      };
+    } else if (!victronStatus.controlEnabled) {
+      lastExecution = {
+        state: 'LOCKED_READ_ONLY',
+        ts: Date.now(),
+        appliedWrites: [],
+        message: 'Victronin pääohjauslukko on vain-luku -tilassa — avaa ESS-ohjaus asetuksista aktivoidaksesi kirjoitukset.',
+        safetyOverride: directive.safetyOverride,
+      };
+    } else if (!victronStatus.connected) {
+      lastExecution = {
+        state: 'OFFLINE',
+        ts: Date.now(),
+        appliedWrites: [],
+        message: 'Ei yhteyttä Venus OS -laitteeseen — odotetaan yhteyden palautumista.',
+        safetyOverride: directive.safetyOverride,
+      };
+    } else {
+      // Live active execution!
+      const result = victronClient.applyOptimizerCommand(directive);
+      const signature = `${directive.action}:${JSON.stringify(directive.essPayload)}`;
+      const changed = signature !== lastAppliedSignature;
+      lastAppliedSignature = signature;
+
+      lastExecution = {
+        state: 'ACTIVE',
+        ts: Date.now(),
+        appliedWrites: result.applied || [],
+        message:
+          result.applied && result.applied.length > 0
+            ? `Lähetetty Venus OS:lle: ${directive.actionLabel} (${result.applied.length} rekisteriä päivitetty).`
+            : `Aktiivinen ohjaus synkronoitu: ${directive.actionLabel}.`,
+        safetyOverride: directive.safetyOverride,
+      };
+
+      if (changed && db.insertApcLog) {
+        try {
+          db.insertApcLog(
+            `VICTRON_${directive.action}`,
+            `ESS-optimoija: ${directive.actionLabel} — ${directive.reason}`,
+            directive.buyPriceCents,
+            victronStatus.battery?.soc,
+            null
+          );
+        } catch {
+          // ignore log failure
+        }
+      }
+    }
+
+    plan.execution = lastExecution;
+    lastPlan = plan;
+
+    if (wsBroadcastFn) {
+      wsBroadcastFn({
+        type: 'victron_optimizer_update',
+        optimizer: plan,
+      });
+    }
+
+    return plan;
+  } catch (err) {
+    console.error('[Victron-Optimizer] Evaluation error:', err.message);
+    lastExecution = {
+      state: 'ERROR',
+      ts: Date.now(),
+      appliedWrites: [],
+      message: `Virhe optimoinnissa: ${err.message}`,
+      safetyOverride: null,
+    };
+    return lastPlan;
+  }
+}
+
+function updateSettings(updates = {}) {
+  const map = {
+    enabled: ['opt_enabled', (v) => (v ? '1' : '0')],
+    dryRun: ['opt_dry_run', (v) => (v ? '1' : '0')],
+    allowGridFeedIn: ['opt_allow_feed_in', (v) => (v ? '1' : '0')],
+    preferNightCharging: ['opt_prefer_night_charging', (v) => (v ? '1' : '0')],
+    minSocPct: ['opt_min_soc_pct', (v) => String(parseNum(v, DEFAULT_CONFIG.minSocPct, 5, 80))],
+    targetChargeSocPct: ['opt_target_charge_soc_pct', (v) => String(parseNum(v, DEFAULT_CONFIG.targetChargeSocPct, 30, 100))],
+    maxChargePowerW: ['opt_max_charge_w', (v) => String(Math.round(parseNum(v, DEFAULT_CONFIG.maxChargePowerW, 500, 15000)))],
+    maxDischargePowerW: ['opt_max_discharge_w', (v) => String(Math.round(parseNum(v, DEFAULT_CONFIG.maxDischargePowerW, 500, 15000)))],
+    maxFeedInPowerW: ['opt_max_feed_in_w', (v) => String(Math.round(parseNum(v, DEFAULT_CONFIG.maxFeedInPowerW, 0, 15000)))],
+    roundTripEfficiency: ['opt_round_trip_eff', (v) => String(round(parseNum(v, DEFAULT_CONFIG.roundTripEfficiency, 0.7, 0.98), 2))],
+    batteryWearCentsKwh: ['opt_battery_wear_cents', (v) => String(round(parseNum(v, DEFAULT_CONFIG.batteryWearCentsKwh, 0, 15), 2))],
+    sellFeeCentsKwh: ['opt_sell_fee_cents', (v) => String(round(parseNum(v, DEFAULT_CONFIG.sellFeeCentsKwh, 0, 5), 2))],
+    minFeedInSpotCents: ['opt_min_feed_in_spot_cents', (v) => String(round(parseNum(v, DEFAULT_CONFIG.minFeedInSpotCents, 0, 100), 1))],
+    nightStartHour: ['opt_night_start_hour', (v) => String(Math.round(parseNum(v, DEFAULT_CONFIG.nightStartHour, 0, 23)))],
+    nightEndHour: ['opt_night_end_hour', (v) => String(Math.round(parseNum(v, DEFAULT_CONFIG.nightEndHour, 0, 23)))],
+    baseHouseLoadKw: ['opt_base_load_kw', (v) => String(round(parseNum(v, DEFAULT_CONFIG.baseHouseLoadKw, 0.1, 5.0), 2))],
+    gridSetpointW: ['opt_grid_setpoint_w', (v) => String(Math.round(parseNum(v, DEFAULT_CONFIG.gridSetpointW, 0, 500)))],
+  };
+
+  for (const [key, [dbKey, fmt]] of Object.entries(map)) {
+    if (updates[key] !== undefined) {
+      db.updateVictronSetting(dbKey, fmt(updates[key]));
+    }
+  }
+
+  // Re-evaluate immediately with new settings
+  lastAppliedSignature = null;
+  return evaluate();
+}
+
+function getPlan() {
+  if (!lastPlan || Date.now() - lastPlan.computedAt > 5 * 60 * 1000) {
+    return computePlan();
+  }
+  return lastPlan;
+}
+
+function start(wsBroadcast) {
+  wsBroadcastFn = wsBroadcast || wsBroadcastFn;
+  if (evalTimer) clearInterval(evalTimer);
+  // Wait 6s after boot so Victron MQTTS + Nord Pool + Weather have populated initial values
+  setTimeout(() => evaluate(), 6000);
+  // Re-evaluate every 60 seconds
+  evalTimer = setInterval(() => evaluate(), 60 * 1000);
+  console.log('[Victron-Optimizer] Started 60s ESS spot-price optimization loop');
+}
+
+function stop() {
+  if (evalTimer) {
+    clearInterval(evalTimer);
+    evalTimer = null;
+  }
+}
+
+module.exports = {
+  start,
+  stop,
+  evaluate,
+  computePlan,
+  getPlan,
+  getConfig,
+  updateSettings,
+};

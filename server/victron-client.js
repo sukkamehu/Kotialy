@@ -498,6 +498,8 @@ function buildStatus() {
     batteryLifeState: getNum('settings', '0', 'Settings/CGwacs/BatteryLife/State'),
     maxChargePower: round(getNum('settings', '0', 'Settings/CGwacs/MaxChargePower'), 0),
     maxDischargePower: round(getNum('settings', '0', 'Settings/CGwacs/MaxDischargePower'), 0),
+    maxFeedInPower: round(getNum('settings', '0', 'Settings/CGwacs/MaxFeedInPower'), 0),
+    preventFeedback: getNum('settings', '0', 'Settings/CGwacs/PreventFeedback'),
     dynamicEssMode: getNum('settings', '0', 'Settings/DynamicEss/Mode'),
   };
 
@@ -682,8 +684,9 @@ function updateSettings(updates = {}) {
 
 /**
  * Safe write command to Venus OS ESS / VE.Bus (strictly blocked unless controlEnabled === true).
+ * Pass { onlyChanged: true } to skip publishing values that already match Venus OS state.
  */
-function writeEssControl(params = {}) {
+function writeEssControl(params = {}, options = {}) {
   const cfg = getConfig();
   if (!cfg.controlEnabled) {
     const err = new Error('Victron-ohjaus on lukittu vain-luku -tilaan. Ota ohjaus käyttöön asetuksista kun järjestelmä on tuotantokäytössä.');
@@ -696,39 +699,65 @@ function writeEssControl(params = {}) {
     throw err;
   }
 
+  const onlyChanged = Boolean(options.onlyChanged);
   const applied = [];
-  const pub = (subpath, value) => {
-    const topic = `W/${portalId}/${subpath}`;
+  const pub = (service, instance, subpath, value) => {
+    if (onlyChanged) {
+      const current = getNum(service, instance, subpath);
+      if (current !== null && Math.abs(current - value) < 0.5) {
+        return;
+      }
+    }
+    const topic = `W/${portalId}/${service}/${instance}/${subpath}`;
     client.publish(topic, JSON.stringify({ value }));
     applied.push({ topic, value });
   };
 
   if (params.minSocLimit !== undefined) {
-    const soc = Math.max(5, Math.min(100, Number(params.minSocLimit)));
-    if (!isNaN(soc)) pub('settings/0/Settings/CGwacs/BatteryLife/MinimumSocLimit', soc);
+    const soc = Math.max(5, Math.min(100, Math.round(Number(params.minSocLimit))));
+    if (!isNaN(soc)) pub('settings', '0', 'Settings/CGwacs/BatteryLife/MinimumSocLimit', soc);
   }
   if (params.acPowerSetPoint !== undefined) {
     const w = Math.max(-15000, Math.min(15000, Math.round(Number(params.acPowerSetPoint))));
-    if (!isNaN(w)) pub('settings/0/Settings/CGwacs/AcPowerSetPoint', w);
+    if (!isNaN(w)) pub('settings', '0', 'Settings/CGwacs/AcPowerSetPoint', w);
   }
   if (params.maxChargePower !== undefined) {
     const w = Number(params.maxChargePower);
-    if (!isNaN(w) && w >= -1 && w <= 15000) pub('settings/0/Settings/CGwacs/MaxChargePower', Math.round(w));
+    if (!isNaN(w) && w >= -1 && w <= 15000) pub('settings', '0', 'Settings/CGwacs/MaxChargePower', Math.round(w));
   }
   if (params.maxDischargePower !== undefined) {
     const w = Number(params.maxDischargePower);
-    if (!isNaN(w) && w >= -1 && w <= 15000) pub('settings/0/Settings/CGwacs/MaxDischargePower', Math.round(w));
+    if (!isNaN(w) && w >= -1 && w <= 15000) pub('settings', '0', 'Settings/CGwacs/MaxDischargePower', Math.round(w));
+  }
+  if (params.maxFeedInPower !== undefined) {
+    const w = Number(params.maxFeedInPower);
+    if (!isNaN(w) && w >= -1 && w <= 15000) pub('settings', '0', 'Settings/CGwacs/MaxFeedInPower', Math.round(w));
+  }
+  if (params.preventFeedback !== undefined) {
+    const v = params.preventFeedback ? 1 : 0;
+    pub('settings', '0', 'Settings/CGwacs/PreventFeedback', v);
   }
   if (params.inverterMode !== undefined) {
     const vebusInst = pickPrimaryInstance('vebus');
     const m = parseInt(params.inverterMode, 10);
     if (vebusInst && [1, 2, 3, 4].includes(m)) {
-      pub(`vebus/${vebusInst}/Mode`, m);
+      pub('vebus', vebusInst, 'Mode', m);
     }
   }
 
-  console.log('[Victron] Applied ESS control writes:', applied);
+  if (applied.length > 0) {
+    console.log('[Victron] Applied ESS control writes:', applied);
+  }
   return { ok: true, applied, status: buildStatus() };
+}
+
+/**
+ * Translate a high-level ESS Optimizer action into Venus OS register writes.
+ * Still strictly gated by controlEnabled === true via writeEssControl.
+ */
+function applyOptimizerCommand(cmd) {
+  if (!cmd || !cmd.essPayload) return { ok: false, skipped: true, applied: [] };
+  return writeEssControl(cmd.essPayload, { onlyChanged: true });
 }
 
 module.exports = {
@@ -739,4 +768,5 @@ module.exports = {
   isConnected,
   updateSettings,
   writeEssControl,
+  applyOptimizerCommand,
 };

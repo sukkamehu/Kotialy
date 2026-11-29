@@ -1,6 +1,10 @@
 import { useState, useEffect, useCallback } from 'react';
 import { apiFetch } from '../lib/api';
-import type { VictronStatus } from '../types/victron';
+import type {
+  VictronStatus,
+  VictronOptimizerPlan,
+  VictronOptimizerConfig,
+} from '../types/victron';
 
 let cachedStatus: VictronStatus | null = null;
 let lastFetchAt = 0;
@@ -128,5 +132,99 @@ export function useVictron() {
     refresh,
     updateSettings,
     sendEssControl,
+  };
+}
+
+let cachedPlan: VictronOptimizerPlan | null = null;
+let lastPlanFetchAt = 0;
+
+export function useVictronOptimizer() {
+  const [plan, setPlan] = useState<VictronOptimizerPlan | null>(cachedPlan);
+  const [loading, setLoading] = useState<boolean>(cachedPlan === null);
+  const [saving, setSaving] = useState<boolean>(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const refresh = useCallback(async (force = false) => {
+    const now = Date.now();
+    if (!force && cachedPlan && now - lastPlanFetchAt < 10000) {
+      setPlan(cachedPlan);
+      setLoading(false);
+      return;
+    }
+    try {
+      const res = await apiFetch('/api/victron/optimizer');
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const json: VictronOptimizerPlan = await res.json();
+      cachedPlan = json;
+      lastPlanFetchAt = Date.now();
+      setPlan(json);
+      setError(null);
+    } catch (err: any) {
+      setError(err.message || 'ESS-optimoijan tietojen haku epäonnistui');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    refresh(true);
+    const interval = setInterval(() => refresh(true), 30000);
+    return () => clearInterval(interval);
+  }, [refresh]);
+
+  const updateOptimizerSettings = useCallback(async (updates: Partial<VictronOptimizerConfig>) => {
+    setSaving(true);
+    setError(null);
+    try {
+      const res = await apiFetch('/api/victron/optimizer/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(updates),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || 'Optimoijan asetusten tallennus epäonnistui');
+      if (json.plan) {
+        cachedPlan = json.plan;
+        lastPlanFetchAt = Date.now();
+        setPlan(json.plan);
+      }
+      return { ok: true, plan: json.plan as VictronOptimizerPlan };
+    } catch (err: any) {
+      setError(err.message);
+      return { ok: false, error: err.message };
+    } finally {
+      setSaving(false);
+    }
+  }, []);
+
+  const recompute = useCallback(async () => {
+    setSaving(true);
+    setError(null);
+    try {
+      const res = await apiFetch('/api/victron/optimizer/recompute', { method: 'POST' });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || 'Uudelleenlaskenta epäonnistui');
+      if (json.plan) {
+        cachedPlan = json.plan;
+        lastPlanFetchAt = Date.now();
+        setPlan(json.plan);
+      }
+      return { ok: true, plan: json.plan as VictronOptimizerPlan };
+    } catch (err: any) {
+      setError(err.message);
+      return { ok: false, error: err.message };
+    } finally {
+      setSaving(false);
+    }
+  }, []);
+
+  return {
+    plan,
+    loading,
+    saving,
+    error,
+    refresh,
+    updateOptimizerSettings,
+    recompute,
   };
 }
