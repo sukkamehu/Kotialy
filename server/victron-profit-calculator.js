@@ -330,9 +330,10 @@ function aggregateRows(rows) {
 
 function getInvestmentConfig() {
   const s = db.getVictronSettings();
-  const investmentEur = Number(s.investment_eur);
+  const hasSaved = s.investment_eur !== undefined && s.investment_eur !== '';
+  const investmentEur = hasSaved ? Number(s.investment_eur) : 4000;
   return {
-    investmentEur: isFinite(investmentEur) && investmentEur >= 0 ? investmentEur : 0,
+    investmentEur: isFinite(investmentEur) && investmentEur >= 0 ? investmentEur : 4000,
   };
 }
 

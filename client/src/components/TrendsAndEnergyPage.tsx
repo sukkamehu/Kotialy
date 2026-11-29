@@ -3,6 +3,7 @@ import type { HeishamonState } from '../types/heishamon';
 import { ElectricityCalendarCard } from './ElectricityCalendarCard';
 import { HerrforsAnalyticsCard } from './HerrforsAnalyticsCard';
 import { DailyCostsCard } from './DailyCostsCard';
+import { CombinedSavingsCard } from './CombinedSavingsCard';
 import { HistoryChart } from './HistoryChart';
 import { EnergyStatsCard } from './EnergyStatsCard';
 import { PageHeader } from './PageHeader';
@@ -75,7 +76,7 @@ export const TrendsAndEnergyPage: React.FC<TrendsAndEnergyPageProps> = ({
         tabs={[
           { id: 'calendar', label: 'Kokonaissähkön kalenteri', icon: '📅', accentColor: '#c084fc' },
           { id: 'herrfors', label: 'Herrfors & SPOT', icon: '⚡', accentColor: '#facc15' },
-          { id: 'vilp', label: 'VILP, COP & Tuotanto', icon: '🌡️', accentColor: '#f59e0b' },
+          { id: 'vilp', label: 'Säästöt, VILP & Akku', icon: '🏆', accentColor: '#4ade80' },
           { id: 'sensors', label: 'Sensorit & Mittarihistoria', icon: '📉', accentColor: '#38bdf8' },
         ]}
       />
@@ -94,6 +95,9 @@ export const TrendsAndEnergyPage: React.FC<TrendsAndEnergyPageProps> = ({
 
       {activeTab === 'vilp' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+          <ErrorBoundary>
+            <CombinedSavingsCard readOnly={readOnly} />
+          </ErrorBoundary>
           <ErrorBoundary>
             <DailyCostsCard readOnly={readOnly} />
           </ErrorBoundary>

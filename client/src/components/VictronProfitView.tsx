@@ -37,7 +37,7 @@ export const VictronProfitView: React.FC<VictronProfitViewProps> = ({ readOnly =
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   // Investment cost input (persisted to SQLite)
-  const [investmentDraft, setInvestmentDraft] = useState<string>('8500');
+  const [investmentDraft, setInvestmentDraft] = useState<string>('4000');
 
   // Interactive "What-if" annual yield & payback simulator state
   const [simUsableKwh, setSimUsableKwh] = useState<number>(25.8); // 80% of 32.2 kWh
@@ -46,7 +46,7 @@ export const VictronProfitView: React.FC<VictronProfitViewProps> = ({ readOnly =
   const [simNightSpotCents, setSimNightSpotCents] = useState<number>(2.5);
   const [simDaySpotCents, setSimDaySpotCents] = useState<number>(11.5);
   const [simPeakFeedInSpotCents, setSimPeakFeedInSpotCents] = useState<number>(18.5);
-  const [simInvestmentEur, setSimInvestmentEur] = useState<number>(8500);
+  const [simInvestmentEur, setSimInvestmentEur] = useState<number>(4000);
 
   useEffect(() => {
     if (!profit) return;

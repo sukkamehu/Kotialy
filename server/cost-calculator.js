@@ -1,5 +1,6 @@
 const db = require('./db');
 const { getPrices } = require('./nordpool-client');
+const victronProfitCalculator = require('./victron-profit-calculator');
 
 /**
  * Helper to get local date string YYYY-MM-DD
@@ -315,10 +316,183 @@ function startScheduler() {
   }, 10 * 60 * 1000);
 }
 
+/**
+ * Combined whole-home energy savings summary (VILP + Victron ESS battery + APC)
+ * with 20-year lifecycle ROI & payback tracking.
+ */
+function getCombinedSavingsSummary() {
+  const vilp = getCostSummary();
+  const victron = victronProfitCalculator.getProfitSummary();
+  const vSettings = db.getVictronSettings();
+
+  const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+
+  const hasSavedTotalInv =
+    vSettings.total_system_investment_eur !== undefined &&
+    vSettings.total_system_investment_eur !== '';
+  const totalInvestmentEur = hasSavedTotalInv
+    ? Math.max(0, Number(vSettings.total_system_investment_eur) || 0)
+    : 15000;
+
+  // All-time VILP savings directly from daily_costs table
+  const vilpAllRow = db.db
+    .prepare(`
+      SELECT
+        COUNT(*) AS days_count,
+        MIN(date) AS first_date,
+        MAX(date) AS last_date,
+        ROUND(COALESCE(SUM(savings_eur), 0), 2) AS savings_eur,
+        ROUND(COALESCE(SUM(total_consumption_kwh), 0), 1) AS total_consumption_kwh,
+        ROUND(COALESCE(SUM(total_production_kwh), 0), 1) AS total_production_kwh,
+        ROUND(COALESCE(SUM(total_cost_eur), 0), 2) AS total_cost_eur
+      FROM daily_costs
+      WHERE total_consumption_kwh > 0 OR total_production_kwh > 0
+    `)
+    .get() || {
+    days_count: 0,
+    first_date: null,
+    last_date: null,
+    savings_eur: 0,
+    total_consumption_kwh: 0,
+    total_production_kwh: 0,
+    total_cost_eur: 0,
+  };
+
+  // Merge monthly series from VILP (daily_costs) and Victron (victron_daily_profit)
+  const monthMap = new Map();
+  for (const m of vilp.months || []) {
+    monthMap.set(m.month, {
+      month: m.month,
+      vilpSavingsEur: round2(m.savings_eur),
+      victronProfitEur: 0,
+      totalEur: round2(m.savings_eur),
+      vilpCop: m.cop ?? null,
+      victronCycles: 0,
+      vilpDays: m.days_count || 0,
+      victronDays: 0,
+    });
+  }
+  for (const m of victron.months || []) {
+    const existing = monthMap.get(m.month) || {
+      month: m.month,
+      vilpSavingsEur: 0,
+      victronProfitEur: 0,
+      totalEur: 0,
+      vilpCop: null,
+      victronCycles: 0,
+      vilpDays: 0,
+      victronDays: 0,
+    };
+    existing.victronProfitEur = round2(m.net_profit_eur);
+    existing.totalEur = round2(existing.vilpSavingsEur + existing.victronProfitEur);
+    existing.victronCycles = round2(m.cycles);
+    existing.victronDays = m.days_count || 0;
+    monthMap.set(m.month, existing);
+  }
+
+  const monthly = Array.from(monthMap.values())
+    .sort((a, b) => a.month.localeCompare(b.month))
+    .slice(-18);
+
+  const todayVilp = round2(vilp.today?.savings_eur);
+  const todayVictron = round2(victron.today?.net_profit_eur);
+  const monthVilp = round2(vilp.month?.savings_eur);
+  const monthVictron = round2(victron.month?.net_profit_eur);
+  const allVilp = round2(vilpAllRow.savings_eur);
+  const allVictron = round2(victron.allTime?.net_profit_eur);
+  const allTotal = round2(allVilp + allVictron);
+
+  // Estimate annualized combined savings rate
+  const vilpActiveDays = vilpAllRow.days_count || 0;
+  const estAnnualVilpEur =
+    vilpActiveDays >= 14
+      ? Math.round((allVilp / vilpActiveDays) * 365)
+      : 2450; // Panasonic 12kW T-CAP + APC realistic baseline
+  const estAnnualVictronEur =
+    victron.investment.activeRealizedDays >= 7 && victron.investment.estimatedAnnualProfitEur > 0
+      ? victron.investment.estimatedAnnualProfitEur
+      : 750; // 32.2 kWh Victron 16A realistic baseline
+
+  const estimatedAnnualSavingsEur = estAnnualVilpEur + estAnnualVictronEur;
+  const recoveredPct =
+    totalInvestmentEur > 0 ? round2((Math.max(0, allTotal) / totalInvestmentEur) * 100) : null;
+  const paybackYears =
+    totalInvestmentEur > 0 && estimatedAnnualSavingsEur > 0
+      ? Number((totalInvestmentEur / estimatedAnnualSavingsEur).toFixed(1))
+      : null;
+  const sipoPct =
+    totalInvestmentEur > 0
+      ? Number(((estimatedAnnualSavingsEur / totalInvestmentEur) * 100).toFixed(1))
+      : null;
+
+  const lifecycleReserveEur = 7500;
+  const gross20yEur = Math.round(estimatedAnnualSavingsEur * 20);
+  const net20yAfterInitialEur = Math.round(gross20yEur - totalInvestmentEur);
+  const net20yAfterLifecycleEur = Math.round(gross20yEur - totalInvestmentEur - lifecycleReserveEur);
+
+  return {
+    today: {
+      date: vilp.today?.date || toLocalDateStr(new Date()),
+      vilpSavingsEur: todayVilp,
+      victronProfitEur: todayVictron,
+      totalEur: round2(todayVilp + todayVictron),
+    },
+    month: {
+      month: vilp.month?.month || toLocalDateStr(new Date()).slice(0, 7),
+      vilpSavingsEur: monthVilp,
+      victronProfitEur: monthVictron,
+      totalEur: round2(monthVilp + monthVictron),
+    },
+    allTime: {
+      vilpDaysCount: vilpActiveDays,
+      victronDaysCount: victron.allTime?.days_count || 0,
+      firstDate: vilpAllRow.first_date || victron.allTime?.first_date || null,
+      vilpSavingsEur: allVilp,
+      victronProfitEur: allVictron,
+      totalEur: allTotal,
+      vilpAvgCop:
+        vilpAllRow.total_consumption_kwh > 0
+          ? Number((vilpAllRow.total_production_kwh / vilpAllRow.total_consumption_kwh).toFixed(2))
+          : null,
+      victronCycles: round2(victron.allTime?.cycles),
+    },
+    monthly,
+    investment: {
+      totalInvestmentEur,
+      batteryInvestmentEur: victron.investment.investmentEur,
+      recoveredEur: allTotal,
+      recoveredPct,
+      estAnnualVilpEur,
+      estAnnualVictronEur,
+      estimatedAnnualSavingsEur,
+      paybackYears,
+      sipoPct,
+      vilpProjectionSource: vilpActiveDays >= 14 ? 'realized' : 'model',
+      victronProjectionSource:
+        victron.investment.activeRealizedDays >= 7 ? 'realized' : 'model',
+      projection20y: {
+        grossEur: gross20yEur,
+        netAfterInitialEur: net20yAfterInitialEur,
+        lifecycleReserveEur,
+        netAfterLifecycleEur: net20yAfterLifecycleEur,
+      },
+    },
+    ts: Date.now(),
+  };
+}
+
+function updateCombinedInvestment(totalInvestmentEur) {
+  const val = Math.max(0, Math.min(500000, Math.round(Number(totalInvestmentEur) || 0)));
+  db.updateVictronSetting('total_system_investment_eur', String(val));
+  return getCombinedSavingsSummary();
+}
+
 module.exports = {
   calculateDay,
   recalculateRecentDays,
   getCostSummary,
+  getCombinedSavingsSummary,
+  updateCombinedInvestment,
   startScheduler,
   toLocalDateStr,
 };

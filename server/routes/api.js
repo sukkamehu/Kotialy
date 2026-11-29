@@ -815,6 +815,31 @@ router.get('/costs/summary', (req, res) => {
 });
 
 /**
+ * GET /api/costs/combined-savings
+ * Returns unified whole-home savings (VILP + Victron ESS) with monthly series & 20-year ROI tracking.
+ */
+router.get('/costs/combined-savings', (req, res) => {
+  try {
+    res.json(costCalculator.getCombinedSavingsSummary());
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+/**
+ * POST /api/costs/combined-investment
+ * Update total energy system investment (EUR) for whole-home payback & ROI tracking.
+ */
+router.post('/costs/combined-investment', requireAdmin, express.json(), (req, res) => {
+  try {
+    const summary = costCalculator.updateCombinedInvestment(req.body?.totalInvestmentEur);
+    res.json({ ok: true, summary });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+/**
  * GET /api/costs/settings
  * Returns current electricity pricing settings (margin, transfer fee, VAT).
  */
