@@ -4,6 +4,7 @@ import type {
   VictronStatus,
   VictronOptimizerPlan,
   VictronOptimizerConfig,
+  VictronProfitSummary,
 } from '../types/victron';
 
 let cachedStatus: VictronStatus | null = null;
@@ -226,5 +227,103 @@ export function useVictronOptimizer() {
     refresh,
     updateOptimizerSettings,
     recompute,
+  };
+}
+
+let cachedProfit: VictronProfitSummary | null = null;
+let lastProfitFetchAt = 0;
+
+export function useVictronProfit() {
+  const [profit, setProfit] = useState<VictronProfitSummary | null>(cachedProfit);
+  const [loading, setLoading] = useState<boolean>(cachedProfit === null);
+  const [saving, setSaving] = useState<boolean>(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const refresh = useCallback(async (force = false) => {
+    const now = Date.now();
+    if (!force && cachedProfit && now - lastProfitFetchAt < 15000) {
+      setProfit(cachedProfit);
+      setLoading(false);
+      return;
+    }
+    try {
+      const res = await apiFetch('/api/victron/profit');
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const json: VictronProfitSummary = await res.json();
+      cachedProfit = json;
+      lastProfitFetchAt = Date.now();
+      setProfit(json);
+      setError(null);
+    } catch (err: any) {
+      setError(err.message || 'Tuottolaskurin tietojen haku epäonnistui');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    refresh(true);
+    const interval = setInterval(() => refresh(true), 60000);
+    return () => clearInterval(interval);
+  }, [refresh]);
+
+  const saveInvestment = useCallback(async (investmentEur: number) => {
+    setSaving(true);
+    setError(null);
+    try {
+      const res = await apiFetch('/api/victron/profit/investment', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ investmentEur }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || 'Hankintahinnan tallennus epäonnistui');
+      if (json.summary) {
+        cachedProfit = json.summary;
+        lastProfitFetchAt = Date.now();
+        setProfit(json.summary);
+      }
+      return { ok: true };
+    } catch (err: any) {
+      setError(err.message);
+      return { ok: false, error: err.message };
+    } finally {
+      setSaving(false);
+    }
+  }, []);
+
+  const recalculate = useCallback(async (days = 30) => {
+    setSaving(true);
+    setError(null);
+    try {
+      const res = await apiFetch('/api/victron/profit/recalculate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ days }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || 'Uudelleenlaskenta epäonnistui');
+      if (json.summary) {
+        cachedProfit = json.summary;
+        lastProfitFetchAt = Date.now();
+        setProfit(json.summary);
+      }
+      return { ok: true, count: json.recalculatedCount };
+    } catch (err: any) {
+      setError(err.message);
+      return { ok: false, error: err.message };
+    } finally {
+      setSaving(false);
+    }
+  }, []);
+
+  return {
+    profit,
+    loading,
+    saving,
+    error,
+    refresh,
+    saveInvestment,
+    recalculate,
   };
 }

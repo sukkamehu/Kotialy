@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useVictron } from '../hooks/useVictron';
 import { SubTabBar } from './SubTabBar';
 import { VictronEssOptimizerPanel } from './VictronEssOptimizerPanel';
+import { VictronProfitView } from './VictronProfitView';
 import type { TrendTopicTarget } from './VariableTrendModal';
 
 interface VictronBatteryViewProps {
@@ -30,7 +31,7 @@ export const VictronBatteryView: React.FC<VictronBatteryViewProps> = ({
 }) => {
   const { status, loading, saving, error, refresh, updateSettings, sendEssControl } = useVictron();
   const [showSettings, setShowSettings] = useState(false);
-  const [activeView, setActiveView] = useState<'optimizer' | 'hardware'>('optimizer');
+  const [activeView, setActiveView] = useState<'optimizer' | 'profit' | 'hardware'>('optimizer');
 
   // Connection & Safety Settings form
   const [hostInput, setHostInput] = useState('192.168.68.84');
@@ -418,8 +419,8 @@ export const VictronBatteryView: React.FC<VictronBatteryViewProps> = ({
         </div>
       </div>
 
-      {/* Sub-navigation between Smart ESS Spot Optimizer and Hardware / BMS Details */}
-      <SubTabBar<'optimizer' | 'hardware'>
+      {/* Sub-navigation between Smart ESS Spot Optimizer, Savings/ROI Calculator, and Hardware Details */}
+      <SubTabBar<'optimizer' | 'profit' | 'hardware'>
         activeTab={activeView}
         onSelect={setActiveView}
         ariaLabel="Victron-näkymät"
@@ -431,9 +432,15 @@ export const VictronBatteryView: React.FC<VictronBatteryViewProps> = ({
             accentColor: '#c084fc',
           },
           {
+            id: 'profit',
+            icon: '💶',
+            label: 'Säästö- & Tuottolaskuri',
+            accentColor: '#38bdf8',
+          },
+          {
             id: 'hardware',
             icon: '🔋',
-            label: 'Akusto, Invertteri & ESS-rekisterit',
+            label: 'Akusto, Invertteri & ESS',
             badge: soc !== null ? `${soc.toFixed(0)}%` : undefined,
             accentColor: '#4ade80',
           },
@@ -446,6 +453,8 @@ export const VictronBatteryView: React.FC<VictronBatteryViewProps> = ({
           readOnly={readOnly}
           onUnlockControl={handleToggleControl}
         />
+      ) : activeView === 'profit' ? (
+        <VictronProfitView readOnly={readOnly} />
       ) : (
       <>
       {/* Row 2: Detailed Battery BMS Card + Inverter & Grid Card */}

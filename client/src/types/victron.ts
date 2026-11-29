@@ -250,3 +250,81 @@ export interface VictronOptimizerPlan {
   };
   slots: VictronOptimizerSlot[];
 }
+
+export interface VictronDailyProfitRow {
+  date: string;
+  charge_ac_kwh: number;
+  self_consume_kwh: number;
+  feed_in_kwh: number;
+  charge_cost_eur: number;
+  self_consume_savings_eur: number;
+  feed_in_revenue_eur: number;
+  soc_start_pct: number | null;
+  soc_end_pct: number | null;
+  soc_delta_value_eur: number;
+  battery_wear_eur: number;
+  cashflow_net_eur: number;
+  net_profit_eur: number;
+  net_profit_after_wear_eur: number;
+  avg_charge_cents_kwh: number | null;
+  avg_self_consume_cents_kwh: number | null;
+  avg_feed_in_cents_kwh: number | null;
+  cycles: number;
+  samples_count: number;
+  is_final?: number;
+  updated_at?: number;
+}
+
+export interface VictronProfitAggregate {
+  days_count: number;
+  month?: string;
+  first_date?: string | null;
+  last_date?: string | null;
+  charge_ac_kwh: number;
+  self_consume_kwh: number;
+  feed_in_kwh: number;
+  charge_cost_eur: number;
+  self_consume_savings_eur: number;
+  feed_in_revenue_eur: number;
+  soc_delta_value_eur: number;
+  battery_wear_eur: number;
+  cashflow_net_eur: number;
+  net_profit_eur: number;
+  net_profit_after_wear_eur: number;
+  avg_charge_cents_kwh?: number | null;
+  avg_self_consume_cents_kwh?: number | null;
+  avg_feed_in_cents_kwh?: number | null;
+  cycles: number;
+}
+
+export interface VictronProfitSummary {
+  today: VictronDailyProfitRow;
+  yesterday: VictronDailyProfitRow | null;
+  last7Days: VictronProfitAggregate;
+  month: VictronProfitAggregate;
+  allTime: VictronProfitAggregate;
+  daily: VictronDailyProfitRow[];
+  months: VictronProfitAggregate[];
+  investment: {
+    investmentEur: number;
+    recoveredEur: number;
+    recoveredPct: number | null;
+    estimatedDailyProfitEur: number;
+    estimatedAnnualProfitEur: number;
+    paybackYears: number | null;
+    projectionSource: 'realized' | 'optimizer_plan' | 'forecast' | string;
+    activeRealizedDays: number;
+  };
+  pricing: {
+    capacityKwh: number;
+    vatPercent: number;
+    marginCentsKwh: number;
+    transferMode: string;
+    transferDayCentsKwh: number;
+    transferNightCentsKwh: number;
+    sellFeeCentsKwh: number;
+    roundTripEfficiency: number;
+    batteryWearCentsKwh: number;
+  };
+  ts: number;
+}

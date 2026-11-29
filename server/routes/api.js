@@ -877,6 +877,11 @@ router.post('/costs/settings', requireAdmin, express.json(), (req, res) => {
   } catch (err) {
     // ignore
   }
+  try {
+    victronProfitCalculator.recalculateRecentDays(30);
+  } catch (err) {
+    // ignore
+  }
 
   res.json({
     ok: true,
@@ -2172,6 +2177,7 @@ router.post('/outdoor-lights/override', requireAdmin, express.json(), async (req
 
 const victronClient = require('../victron-client');
 const victronEssOptimizer = require('../victron-ess-optimizer');
+const victronProfitCalculator = require('../victron-profit-calculator');
 
 /**
  * GET /api/victron/status
@@ -2250,6 +2256,49 @@ router.post('/victron/optimizer/recompute', requireAdmin, (req, res) => {
   try {
     const plan = victronEssOptimizer.evaluate();
     res.json({ ok: true, plan });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+/**
+ * GET /api/victron/profit
+ * Returns realized 15-min Victron ESS savings, grid feed-in revenue, daily/monthly ledger, and ROI metrics.
+ */
+router.get('/victron/profit', (req, res) => {
+  try {
+    res.json(victronProfitCalculator.getProfitSummary());
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+/**
+ * POST /api/victron/profit/investment
+ * Update battery system acquisition cost (EUR) for payback / ROI tracking.
+ */
+router.post('/victron/profit/investment', requireAdmin, express.json(), (req, res) => {
+  try {
+    const summary = victronProfitCalculator.updateInvestmentSettings(req.body || {});
+    res.json({ ok: true, summary });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+/**
+ * POST /api/victron/profit/recalculate
+ * Recalculate realized daily Victron profit ledger for the past N days.
+ */
+router.post('/victron/profit/recalculate', requireAdmin, express.json(), (req, res) => {
+  try {
+    const days = Math.max(1, Math.min(365, parseInt(req.body?.days || '30', 10) || 30));
+    const recalculated = victronProfitCalculator.recalculateRecentDays(days);
+    res.json({
+      ok: true,
+      recalculatedCount: recalculated.length,
+      summary: victronProfitCalculator.getProfitSummary(),
+    });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
