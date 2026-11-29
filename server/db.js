@@ -918,12 +918,10 @@ function getApcSettings() {
     upstairs_pump_weekend_continuous: true,
     dhw_pump_dhw_pause_enabled: true,
     dhw_pump_post_dhw_prime_enabled: true,
-    dhw_pump_sauna_sync_enabled: true,
     dhw_pump_buffer_protect_enabled: true,
     dhw_pump_buffer_protect_temp: 28.0,
     upstairs_pump_dhw_pause_enabled: true,
     upstairs_pump_post_dhw_prime_enabled: true,
-    upstairs_pump_sauna_sync_enabled: true,
     upstairs_pump_buffer_protect_enabled: true,
     upstairs_pump_buffer_protect_temp: 28.0,
     dhw_pump_override_until: 0,
@@ -1012,10 +1010,6 @@ function getApcSettings() {
       const val = r.value === '1' || r.value === 'true';
       settings.upstairs_pump_post_dhw_prime_enabled = val;
       settings.dhw_pump_post_dhw_prime_enabled = val;
-    } else if (r.key === 'upstairs_pump_sauna_sync_enabled' || r.key === 'dhw_pump_sauna_sync_enabled') {
-      const val = r.value === '1' || r.value === 'true';
-      settings.upstairs_pump_sauna_sync_enabled = val;
-      settings.dhw_pump_sauna_sync_enabled = val;
     } else if (r.key === 'upstairs_pump_buffer_protect_enabled' || r.key === 'dhw_pump_buffer_protect_enabled') {
       const val = r.value === '1' || r.value === 'true';
       settings.upstairs_pump_buffer_protect_enabled = val;

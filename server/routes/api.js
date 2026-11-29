@@ -1103,7 +1103,7 @@ router.post('/apc/lkv-pump/mode', requireAdmin, express.json(), handlePumpMode);
  * Body: {
  *   night_start, night_end, cycle_on_minutes, cycle_off_minutes, min_tank_temp,
  *   anti_seize_enabled, price_setback_enabled, weekend_continuous,
- *   dhw_pause_enabled, post_dhw_prime_enabled, sauna_sync_enabled,
+ *   dhw_pause_enabled, post_dhw_prime_enabled,
  *   buffer_protect_enabled, buffer_protect_temp
  * }
  */
@@ -1120,7 +1120,6 @@ async function handlePumpSettings(req, res) {
       weekend_continuous,
       dhw_pause_enabled,
       post_dhw_prime_enabled,
-      sauna_sync_enabled,
       buffer_protect_enabled,
       buffer_protect_temp,
       // legacy support
@@ -1169,11 +1168,6 @@ async function handlePumpSettings(req, res) {
       const val = post_dhw_prime_enabled ? '1' : '0';
       dbModule.updateApcSetting('dhw_pump_post_dhw_prime_enabled', val);
       dbModule.updateApcSetting('upstairs_pump_post_dhw_prime_enabled', val);
-    }
-    if (sauna_sync_enabled !== undefined) {
-      const val = sauna_sync_enabled ? '1' : '0';
-      dbModule.updateApcSetting('dhw_pump_sauna_sync_enabled', val);
-      dbModule.updateApcSetting('upstairs_pump_sauna_sync_enabled', val);
     }
     if (buffer_protect_enabled !== undefined) {
       const val = buffer_protect_enabled ? '1' : '0';

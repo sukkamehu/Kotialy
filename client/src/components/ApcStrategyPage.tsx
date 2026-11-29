@@ -122,7 +122,6 @@ export function ApcStrategyPage({ readOnly = false }: ApcStrategyPageProps) {
   const [upstairsPumpWeekendContinuous, setUpstairsPumpWeekendContinuous] = useState<boolean>(true);
   const [upstairsPumpDhwPause, setUpstairsPumpDhwPause] = useState<boolean>(true);
   const [upstairsPumpPostDhwPrime, setUpstairsPumpPostDhwPrime] = useState<boolean>(true);
-  const [upstairsPumpSaunaSync, setUpstairsPumpSaunaSync] = useState<boolean>(true);
   const [upstairsPumpBufferProtect, setUpstairsPumpBufferProtect] = useState<boolean>(true);
   const [upstairsPumpBufferProtectTemp, setUpstairsPumpBufferProtectTemp] = useState<string>('28.0');
   const [upstairsPumpOverrideDuration, setUpstairsPumpOverrideDuration] = useState<number>(0.5);
@@ -281,7 +280,6 @@ export function ApcStrategyPage({ readOnly = false }: ApcStrategyPageProps) {
       setUpstairsPumpWeekendContinuous(status.settings.dhw_pump_weekend_continuous !== false && status.settings.upstairs_pump_weekend_continuous !== false);
       setUpstairsPumpDhwPause(status.settings.dhw_pump_dhw_pause_enabled !== false && status.settings.upstairs_pump_dhw_pause_enabled !== false);
       setUpstairsPumpPostDhwPrime(status.settings.dhw_pump_post_dhw_prime_enabled !== false && status.settings.upstairs_pump_post_dhw_prime_enabled !== false);
-      setUpstairsPumpSaunaSync(status.settings.dhw_pump_sauna_sync_enabled !== false && status.settings.upstairs_pump_sauna_sync_enabled !== false);
       setUpstairsPumpBufferProtect(status.settings.dhw_pump_buffer_protect_enabled !== false && status.settings.upstairs_pump_buffer_protect_enabled !== false);
       setUpstairsPumpBufferProtectTemp(String(status.settings.dhw_pump_buffer_protect_temp ?? status.settings.upstairs_pump_buffer_protect_temp ?? 28.0));
       setSmartCyclingEnabled(status.settings.smart_cycling_enabled !== false);
@@ -382,7 +380,6 @@ export function ApcStrategyPage({ readOnly = false }: ApcStrategyPageProps) {
       dhw_pump_weekend_continuous: Boolean(upstairsPumpWeekendContinuous),
       dhw_pump_dhw_pause_enabled: Boolean(upstairsPumpDhwPause),
       dhw_pump_post_dhw_prime_enabled: Boolean(upstairsPumpPostDhwPrime),
-      dhw_pump_sauna_sync_enabled: Boolean(upstairsPumpSaunaSync),
       dhw_pump_buffer_protect_enabled: Boolean(upstairsPumpBufferProtect),
       dhw_pump_buffer_protect_temp: parseFloat(upstairsPumpBufferProtectTemp) || 28.0,
       upstairs_pump_anti_seize_enabled: Boolean(upstairsPumpAntiSeize),
@@ -390,7 +387,6 @@ export function ApcStrategyPage({ readOnly = false }: ApcStrategyPageProps) {
       upstairs_pump_weekend_continuous: Boolean(upstairsPumpWeekendContinuous),
       upstairs_pump_dhw_pause_enabled: Boolean(upstairsPumpDhwPause),
       upstairs_pump_post_dhw_prime_enabled: Boolean(upstairsPumpPostDhwPrime),
-      upstairs_pump_sauna_sync_enabled: Boolean(upstairsPumpSaunaSync),
       upstairs_pump_buffer_protect_enabled: Boolean(upstairsPumpBufferProtect),
       upstairs_pump_buffer_protect_temp: parseFloat(upstairsPumpBufferProtectTemp) || 28.0,
       smart_cycling_enabled: Boolean(smartCyclingEnabled),
@@ -2232,11 +2228,6 @@ export function ApcStrategyPage({ readOnly = false }: ApcStrategyPageProps) {
                       ✨ Jälkilataushuuhtelu aktiivinen ({(up as any)?.postDhwPrimeSecondsRemaining ?? 0}s jäljellä)
                     </div>
                   )}
-                  {(up as any)?.isSaunaActive && (
-                    <div style={{ fontSize: 11, color: '#f59e0b', fontWeight: 600, marginTop: 4 }}>
-                      🧖 Saunasynkronointi: Kiukaan kytkin päällä — kierto pidetään päällä saunojille
-                    </div>
-                  )}
                   {(up as any)?.bufferTemp != null && (up as any)?.bufferProtectEnabled && (up as any)?.bufferTemp < ((up as any)?.bufferProtectTemp ?? 28) && (
                     <div style={{ fontSize: 11, color: '#fb923c', fontWeight: 600, marginTop: 4 }}>
                       🛡️ Puskurin suojaus: Lämmitysvesi viileää ({(up as any).bufferTemp.toFixed(1)} °C) — kierto tauolla
@@ -2576,19 +2567,6 @@ export function ApcStrategyPage({ readOnly = false }: ApcStrategyPageProps) {
                   />
                   <span>
                     <strong style={{ color: 'var(--text-primary)' }}>Jälkilataushuuhtelu (3 min prime)</strong>: Ajaa automaattisen 3 minuutin huuhtelun välittömästi VILP:n käyttövesilatauksen päätyttyä, jotta tuore kuuma vesi saavuttaa yläkerran hanat heti ilman odotusta.
-                  </span>
-                </label>
-
-                <label style={{ display: 'flex', alignItems: 'flex-start', gap: 10, cursor: 'pointer', fontSize: 12, color: 'var(--text-secondary)' }}>
-                  <input
-                    type="checkbox"
-                    checked={upstairsPumpSaunaSync}
-                    onChange={(e) => setUpstairsPumpSaunaSync(e.target.checked)}
-                    disabled={readOnly}
-                    style={{ width: 16, height: 16, marginTop: 2, accentColor: '#f59e0b' }}
-                  />
-                  <span>
-                    <strong style={{ color: 'var(--text-primary)' }}>Saunasynkronointi (Kiukaan seuranta)</strong>: Pitää LKV-kierron jatkuvasti päällä aina kun sähkökiukaan pääkytkin on kytketty päälle. Takaa saunojille viiveettömän lämpimän veden suihkuihin myös syklitaukojen tai yöajan aikana.
                   </span>
                 </label>
 

@@ -14,9 +14,7 @@
  *  2. Post-DHW Prime Flush (Jälkilataushuuhtelu):
  *     - Immediately when VILP DHW charging completes, runs a 3-minute flush to prime the upstairs
  *       piping with freshly produced hot water.
- *  3. Sauna Comfort Synchronization (Saunasynkronointi):
- *     - When the sauna breaker / switch is ON, residents are bathing; keeps circulation active for instant hot water.
- *  4. Heating Buffer Low Protection (Puskurivaraajan suojaus):
+ *  3. Heating Buffer Low Protection (Puskurivaraajan suojaus):
  *     - Pauses circulation if floor heating buffer drops below threshold (< 28 °C).
  *  5. Night Standby / Sleep (Yölepo klo 23:00–06:00):
  *     - Circulation is turned OFF when residents are asleep.
@@ -140,7 +138,6 @@ class UpstairsPumpDriver {
     // Advanced features configuration
     const dhwPauseEnabled = settings.dhw_pump_dhw_pause_enabled !== false && settings.upstairs_pump_dhw_pause_enabled !== false;
     const postDhwPrimeEnabled = settings.dhw_pump_post_dhw_prime_enabled !== false && settings.upstairs_pump_post_dhw_prime_enabled !== false;
-    const saunaSyncEnabled = settings.dhw_pump_sauna_sync_enabled !== false && settings.upstairs_pump_sauna_sync_enabled !== false;
     const bufferProtectEnabled = settings.dhw_pump_buffer_protect_enabled !== false && settings.upstairs_pump_buffer_protect_enabled !== false;
     const bufferProtectTemp = settings.dhw_pump_buffer_protect_temp != null
       ? Number(settings.dhw_pump_buffer_protect_temp)
@@ -171,11 +168,6 @@ class UpstairsPumpDriver {
       }
     }
     this.lastThreeWayValve = currentValve;
-
-    // Read Sauna breaker state
-    const saunaSwitch = fullState['tuya/sauna/switch']?.value;
-    const saunaState = fullState['tuya/sauna/state']?.value;
-    const isSaunaActive = saunaSwitch === '1' || saunaSwitch === 'true' || saunaState === 'true' || saunaState === '1';
 
     // Read sterilization state
     const sterState = fullState['dhw/sterilization/state']?.value;
@@ -246,13 +238,7 @@ class UpstairsPumpDriver {
         targetState = 'OFF';
         reason = `Puskurin suojaus: Lämmitysvesi liian viileää (${currentBufferTemp.toFixed(1)} °C < ${bufferProtectTemp.toFixed(1)} °C) · Kierto tauolla lattialämmityksen elpymiseksi`;
       }
-      // G. Sauna Comfort Synchronization
-      // When sauna is powered on, residents are bathing; keep circulation active for hot water comfort
-      else if (saunaSyncEnabled && isSaunaActive) {
-        targetState = 'ON';
-        reason = 'Saunasynkronointi: Kiukaan kytkin päällä · Jatkuva LKV-kierto saunojien mukavuuden varmistamiseksi';
-      }
-      // H. Night Sleep / Standby Mode (Yölepo)
+      // G. Night Sleep / Standby Mode (Yölepo)
       else if (isNight) {
         targetState = 'OFF';
         const startStr = String(nightStart).padStart(2, '0') + ':00';
@@ -317,7 +303,6 @@ class UpstairsPumpDriver {
             currentDhwTemp,
             currentBufferTemp,
             isDhwCharging,
-            isSaunaActive,
             override: isOverrideActive,
             antiSeize: antiSeizeActive,
           },
@@ -336,7 +321,6 @@ class UpstairsPumpDriver {
       dhwTemp: currentDhwTemp,
       bufferTemp: currentBufferTemp,
       isDhwCharging,
-      isSaunaActive,
       isOverrideActive,
       antiSeizeActive,
     };
@@ -408,10 +392,6 @@ class UpstairsPumpDriver {
     const currentValve = rawValve !== undefined && rawValve !== null ? parseInt(rawValve, 10) : 0;
     const isDhwCharging = currentValve === 1;
 
-    const saunaSwitch = fullState['tuya/sauna/switch']?.value;
-    const saunaState = fullState['tuya/sauna/state']?.value;
-    const isSaunaActive = saunaSwitch === '1' || saunaSwitch === 'true' || saunaState === 'true' || saunaState === '1';
-
     const dev = tuyaService.devicesById?.get(this.deviceId) || tuyaService.devices?.find(d => d.id === this.deviceId || (d.name && d.name.toLowerCase().includes('kiertovesipumppu')));
 
     const cycleOnMin = settings.dhw_pump_cycle_on_minutes != null ? Number(settings.dhw_pump_cycle_on_minutes) : 4;
@@ -425,7 +405,6 @@ class UpstairsPumpDriver {
 
     const dhwPauseEnabled = settings.dhw_pump_dhw_pause_enabled !== false && settings.upstairs_pump_dhw_pause_enabled !== false;
     const postDhwPrimeEnabled = settings.dhw_pump_post_dhw_prime_enabled !== false && settings.upstairs_pump_post_dhw_prime_enabled !== false;
-    const saunaSyncEnabled = settings.dhw_pump_sauna_sync_enabled !== false && settings.upstairs_pump_sauna_sync_enabled !== false;
     const bufferProtectEnabled = settings.dhw_pump_buffer_protect_enabled !== false && settings.upstairs_pump_buffer_protect_enabled !== false;
 
     const { hours, isWeekend } = getHelsinkiTime(new Date(now));
@@ -478,10 +457,8 @@ class UpstairsPumpDriver {
       weekendContinuous,
       isWeekend,
       isDhwCharging,
-      isSaunaActive,
       dhwPauseEnabled,
       postDhwPrimeEnabled,
-      saunaSyncEnabled,
       bufferProtectEnabled,
       bufferProtectTemp,
       postDhwPrimeActive: this.postDhwPrimeUntil > now,

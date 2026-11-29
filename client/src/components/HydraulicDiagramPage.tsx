@@ -1079,7 +1079,7 @@ export function HydraulicDiagramPage({ state, readOnly = false }: HydraulicDiagr
             </h4>
           </div>
           <p style={{ fontSize: 12, color: 'var(--text-secondary)', lineHeight: 1.6, margin: 0 }}>
-            Grundfos COMFORT PM -pumppu kierrättää lämmintä käyttövettä yläkertaan. Älykäs ohjaus optimoi pulssit (4 min ON / 20 min OFF), lepuuttaa öisin, käynnistää 3 minuutin huuhtelun VILP-latauksen valmistuttua, synkronoi toiminnan saunan kiukaan kanssa ja suojaa varaajan sekä puskurin kerrostumaa.
+            Grundfos COMFORT PM -pumppu kierrättää lämmintä käyttövettä yläkertaan. Älykäs ohjaus optimoi pulssit (4 min ON / 20 min OFF), lepuuttaa öisin, käynnistää 3 minuutin huuhtelun VILP-latauksen valmistuttua ja suojaa varaajan sekä puskurin kerrostumaa.
           </p>
         </div>
       </div>
