@@ -343,8 +343,6 @@ router.post('/command', requireAdmin, express.json(), async (req, res) => {
   }
 });
 
-module.exports = router;
-
 // ─── Nordpool Routes ─────────────────────────────────────────────────────────
 
 /**
@@ -2162,6 +2160,48 @@ router.post('/outdoor-lights/override', requireAdmin, express.json(), async (req
     res.json({ ok: true, status });
   } catch (err) {
     res.status(500).json({ error: err.message });
+  }
+});
+
+// ─── Victron Energy (Venus OS) Routes ────────────────────────────────────────
+
+const victronClient = require('../victron-client');
+
+/**
+ * GET /api/victron/status
+ * Returns live Victron Venus OS battery, inverter, grid meter and ESS telemetry.
+ */
+router.get('/victron/status', (req, res) => {
+  try {
+    res.json(victronClient.getStatus());
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+/**
+ * POST /api/victron/settings
+ * Update Venus OS connection parameters or read-only/control safety toggle.
+ */
+router.post('/victron/settings', requireAdmin, express.json(), (req, res) => {
+  try {
+    const status = victronClient.updateSettings(req.body || {});
+    res.json({ ok: true, status });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+/**
+ * POST /api/victron/ess
+ * Write ESS / VE.Bus control values (blocked with 403 unless controlEnabled is explicitly turned on).
+ */
+router.post('/victron/ess', requireAdmin, express.json(), (req, res) => {
+  try {
+    const result = victronClient.writeEssControl(req.body || {});
+    res.json(result);
+  } catch (err) {
+    res.status(err.statusCode || 500).json({ error: err.message });
   }
 });
 

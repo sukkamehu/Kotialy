@@ -7,6 +7,7 @@ import { useOutdoorLights } from '../hooks/useOutdoorLights';
 import { useTapo } from '../hooks/useTapo';
 import { useMitsubishi } from '../hooks/useMitsubishi';
 import { useOutdoorConsensus } from '../hooks/useOutdoorConsensus';
+import { useVictron } from '../hooks/useVictron';
 import { PageHeader } from './PageHeader';
 
 export type CategoryId = 'heating' | 'temperatures' | 'sauna' | 'controls' | 'trends' | 'apc' | 'technical';
@@ -26,6 +27,7 @@ export const CategoryHub: React.FC<CategoryHubProps> = ({
   const { devices: tapoDevices } = useTapo();
   const { status: mitsuStatus } = useMitsubishi();
   const { data: outdoorConsensusData } = useOutdoorConsensus();
+  const { status: victron } = useVictron();
 
   // Outdoor temp (prefer 433 MHz consensus median, fallback to VILP)
   const consensusOutdoorTemp =
@@ -250,27 +252,34 @@ export const CategoryHub: React.FC<CategoryHubProps> = ({
     {
       id: 'technical' as CategoryId,
       title: 'Tekniikka & Akku',
-      subtitle: 'Hydraulikaavio, 12kW Hybridi & Asetusmuistio',
+      subtitle: 'Victron MultiPlus-II Live, Hydraulikaavio & Asetusmuistio',
       icon: '🛠️',
       color: '#22d3ee',
       borderColor: 'rgba(34, 211, 238, 0.32)',
       gradient: 'linear-gradient(145deg, rgba(6, 182, 212, 0.11) 0%, rgba(15, 23, 42, 0.88) 100%)',
       badges: [
         {
+          label: 'Victron Akusto',
+          value:
+            victron?.connected && victron.battery.soc !== null
+              ? `${victron.battery.soc.toFixed(0)}%${
+                  victron.battery.power != null && Math.abs(victron.battery.power) >= 25
+                    ? ` (${victron.battery.power > 0 ? '+' : ''}${(victron.battery.power / 1000).toFixed(1)} kW)`
+                    : ''
+                }`
+              : '32 kWh LiFePO4',
+          color: victron?.connected ? '#4ade80' : '#94a3b8',
+          bg: victron?.connected ? 'rgba(34, 197, 94, 0.15)' : 'rgba(148, 163, 184, 0.1)',
+        },
+        {
           label: 'Hydrauliikka',
           value: '4-putki + 100L',
           color: '#22d3ee',
           bg: 'rgba(6, 182, 212, 0.15)',
         },
-        {
-          label: 'Akusto',
-          value: '15 kWh LiFePO4',
-          color: '#10b981',
-          bg: 'rgba(16, 185, 129, 0.15)',
-        },
       ],
       description:
-        'Putkiston interaktiivinen kytkentäkaavio, 3-vaiheinen akkujärjestelmä (ATS & EPS) ja Panasonic-asetusmuistio.',
+        'Victron Venus OS -akuston ja MultiPlus-II:n reaaliaikainen seuranta, putkiston hydraulikaavio, sähkökaavio ja Panasonic-asetusmuistio.',
     },
   ];
 

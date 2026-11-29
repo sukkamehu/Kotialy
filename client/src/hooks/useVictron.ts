@@ -1,0 +1,132 @@
+import { useState, useEffect, useCallback } from 'react';
+import { apiFetch } from '../lib/api';
+import type { VictronStatus } from '../types/victron';
+
+let cachedStatus: VictronStatus | null = null;
+let lastFetchAt = 0;
+let inflightPromise: Promise<VictronStatus | null> | null = null;
+
+async function fetchVictronShared(force = false): Promise<VictronStatus | null> {
+  const now = Date.now();
+  if (!force && cachedStatus && now - lastFetchAt < 3500) {
+    return cachedStatus;
+  }
+  if (inflightPromise) return inflightPromise;
+  inflightPromise = (async () => {
+    try {
+      const res = await apiFetch('/api/victron/status');
+      if (res.ok) {
+        const json: VictronStatus = await res.json();
+        cachedStatus = json;
+        lastFetchAt = Date.now();
+        return json;
+      }
+    } finally {
+      inflightPromise = null;
+    }
+    return cachedStatus;
+  })();
+  return inflightPromise;
+}
+
+export function useVictron() {
+  const [status, setStatus] = useState<VictronStatus | null>(cachedStatus);
+  const [loading, setLoading] = useState<boolean>(cachedStatus === null);
+  const [saving, setSaving] = useState<boolean>(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const refresh = useCallback(async (force = false) => {
+    try {
+      const data = await fetchVictronShared(force);
+      if (data) {
+        setStatus(data);
+        setError(null);
+      }
+    } catch (err: any) {
+      setError(err.message || 'Victron-tietojen haku epäonnistui');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    refresh();
+    const interval = setInterval(() => refresh(false), 5000);
+    return () => clearInterval(interval);
+  }, [refresh]);
+
+  const updateSettings = useCallback(async (payload: {
+    enabled?: boolean;
+    host?: string;
+    port?: number;
+    protocol?: 'mqtts' | 'mqtt';
+    username?: string;
+    password?: string;
+    portalId?: string;
+    controlEnabled?: boolean;
+  }) => {
+    setSaving(true);
+    setError(null);
+    try {
+      const res = await apiFetch('/api/victron/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || 'Asetusten tallennus epäonnistui');
+      if (json.status) {
+        cachedStatus = json.status;
+        lastFetchAt = Date.now();
+        setStatus(json.status);
+      }
+      return { ok: true, status: json.status };
+    } catch (err: any) {
+      setError(err.message);
+      return { ok: false, error: err.message };
+    } finally {
+      setSaving(false);
+    }
+  }, []);
+
+  const sendEssControl = useCallback(async (payload: {
+    minSocLimit?: number;
+    acPowerSetPoint?: number;
+    maxChargePower?: number;
+    maxDischargePower?: number;
+    inverterMode?: number;
+  }) => {
+    setSaving(true);
+    setError(null);
+    try {
+      const res = await apiFetch('/api/victron/ess', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || 'Ohjauskomento epäonnistui');
+      if (json.status) {
+        cachedStatus = json.status;
+        lastFetchAt = Date.now();
+        setStatus(json.status);
+      }
+      return { ok: true };
+    } catch (err: any) {
+      setError(err.message);
+      return { ok: false, error: err.message };
+    } finally {
+      setSaving(false);
+    }
+  }, []);
+
+  return {
+    status,
+    loading,
+    saving,
+    error,
+    refresh,
+    updateSettings,
+    sendEssControl,
+  };
+}

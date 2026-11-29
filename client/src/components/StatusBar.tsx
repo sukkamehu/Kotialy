@@ -3,6 +3,7 @@ import type { HeishamonState, MqttStatus } from '../types/heishamon';
 import { numVal } from '../types/heishamon';
 import { useElectricityPrice } from '../hooks/useElectricityPrice';
 import { useOutdoorConsensus } from '../hooks/useOutdoorConsensus';
+import { useVictron } from '../hooks/useVictron';
 
 interface StatusBarProps {
   state: HeishamonState;
@@ -22,6 +23,7 @@ interface StatusBarProps {
   onOpenNotifications?: () => void;
   onOpenTrends?: () => void;
   onOpenApc?: () => void;
+  onOpenVictron?: () => void;
 }
 
 function timeAgo(ts: number | null, now: number): string {
@@ -51,6 +53,7 @@ export function StatusBar({
   onOpenNotifications,
   onOpenTrends,
   onOpenApc,
+  onOpenVictron,
 }: StatusBarProps) {
   // The clock and the "updated Xs ago" label are derived from Date.now(), so
   // they only advance if something re-renders. Tick once a second.
@@ -62,6 +65,7 @@ export function StatusBar({
 
   const { priceCentsKWh, avgPriceCentsKWh, minPriceCentsKWh, maxPriceCentsKWh, priceLevel } = useElectricityPrice();
   const { data: outdoorConsensusData } = useOutdoorConsensus();
+  const { status: victron } = useVictron();
 
   const isSterilizationActive = state['main/Sterilization_State']?.value === '1';
   const sterilizationTemp = state['main/Sterilization_Temp']?.value;
@@ -203,6 +207,55 @@ export function StatusBar({
             {avgPriceCentsKWh !== null && (
               <span className="status-hide-mobile" style={{ fontSize: 11, fontWeight: 400, opacity: 0.85, marginLeft: 2 }}>
                 (ka. {avgPriceCentsKWh.toFixed(1)} snt)
+              </span>
+            )}
+          </div>
+        )}
+
+        {/* Victron Live Battery SoC & Power Pill */}
+        {victron?.connected && victron.battery.soc !== null && (
+          <div
+            className={`badge ${onOpenVictron ? 'status-badge-clickable' : ''}`}
+            onClick={onOpenVictron}
+            role={onOpenVictron ? 'button' : undefined}
+            tabIndex={onOpenVictron ? 0 : undefined}
+            onKeyDown={(e) => {
+              if (onOpenVictron && (e.key === 'Enter' || e.key === ' ')) {
+                e.preventDefault();
+                onOpenVictron();
+              }
+            }}
+            style={{
+              background:
+                victron.battery.state === 'charging'
+                  ? 'rgba(34, 197, 94, 0.14)'
+                  : victron.battery.state === 'discharging'
+                  ? 'rgba(251, 146, 60, 0.14)'
+                  : 'rgba(56, 189, 248, 0.12)',
+              border:
+                victron.battery.state === 'charging'
+                  ? '1px solid rgba(34, 197, 94, 0.35)'
+                  : victron.battery.state === 'discharging'
+                  ? '1px solid rgba(251, 146, 60, 0.35)'
+                  : '1px solid rgba(56, 189, 248, 0.3)',
+              color:
+                victron.battery.state === 'charging'
+                  ? '#4ade80'
+                  : victron.battery.state === 'discharging'
+                  ? '#fb923c'
+                  : '#38bdf8',
+              fontSize: 11.5,
+              fontWeight: 700,
+              padding: '4px 9px',
+            }}
+            title={`Victron Akusto: ${victron.battery.soc.toFixed(1)}% (${victron.battery.remainingKwh ?? '—'}/${victron.battery.estimatedCapacityKwh ?? '—'} kWh)\nAkkuteho: ${victron.battery.power != null ? `${victron.battery.power > 0 ? '+' : ''}${victron.battery.power} W` : '—'}\nInvertteri: ${victron.inverter.productName || 'Victron'} (${victron.inverter.stateLabel})\n\n👉 Klikkaa avataksesi Victron-akustonäkymä`}
+          >
+            <span>🔋</span>
+            <span>{victron.battery.soc.toFixed(0)}%</span>
+            {victron.battery.power !== null && Math.abs(victron.battery.power) >= 25 && (
+              <span className="status-hide-sm" style={{ fontSize: 10.5, fontWeight: 600, opacity: 0.9 }}>
+                {victron.battery.power > 0 ? '+' : ''}
+                {(victron.battery.power / 1000).toFixed(1)} kW
               </span>
             )}
           </div>

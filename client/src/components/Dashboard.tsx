@@ -70,7 +70,10 @@ function resolveRoute(raw: string): {
   if (key === 'plugs' || key === 'pistorasiat') {
     return { tab: 'controls', controlsSubTab: 'plugs' };
   }
-  if (key === 'battery' || key === 'akku' || key === 'sahkokaavio' || key === 'akkujarjestelma') {
+  if (key === 'victron' || key === 'battery' || key === 'akku' || key === 'akkujarjestelma') {
+    return { tab: 'technical', technicalSubTab: 'victron' };
+  }
+  if (key === 'sahkokaavio') {
     return { tab: 'technical', technicalSubTab: 'battery' };
   }
   if (key === 'settings' || key === 'asetukset' || key === 'asetusmuistio') {
@@ -229,6 +232,7 @@ export function Dashboard({
         onNavigateHome={() => handleTabChange('hub')}
         onOpenTrends={() => handleTabChange('trends')}
         onOpenApc={() => handleTabChange('apc')}
+        onOpenVictron={() => handleTabChange('technical', { technicalSubTab: 'victron' })}
       />
 
       <PullToRefresh onRefresh={refresh || (() => window.location.reload())}>
@@ -344,6 +348,7 @@ export function Dashboard({
               <TechnicalAndSettingsPage
                 state={state}
                 initialSubTab={technicalSubTab}
+                onOpenTrend={setTrendTarget}
                 readOnly={readOnly}
               />
             </ErrorBoundary>

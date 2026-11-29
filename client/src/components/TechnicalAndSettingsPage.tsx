@@ -3,15 +3,19 @@ import type { HeishamonState } from '../types/heishamon';
 import { HydraulicDiagramPage } from './HydraulicDiagramPage';
 import { PanasonicSettingsCard } from './PanasonicSettingsCard';
 import { BatteryDiagramPage } from './BatteryDiagramPage';
+import { VictronBatteryView } from './VictronBatteryView';
 import { PageHeader } from './PageHeader';
 import { SubTabBar } from './SubTabBar';
 import { ErrorBoundary } from './ErrorBoundary';
+import { useVictron } from '../hooks/useVictron';
+import type { TrendTopicTarget } from './VariableTrendModal';
 
-export type TechnicalSubTab = 'hydraulics' | 'battery' | 'settings';
+export type TechnicalSubTab = 'victron' | 'hydraulics' | 'battery' | 'settings';
 
 interface TechnicalAndSettingsPageProps {
   state: HeishamonState;
   initialSubTab?: TechnicalSubTab;
+  onOpenTrend?: (target: TrendTopicTarget) => void;
   readOnly?: boolean;
 }
 
@@ -20,22 +24,29 @@ const STORAGE_KEY = 'kotialy_technical_active_tab';
 export const TechnicalAndSettingsPage: React.FC<TechnicalAndSettingsPageProps> = ({
   state,
   initialSubTab,
+  onOpenTrend,
   readOnly = false,
 }) => {
+  const { status: victron } = useVictron();
+
   const [subTab, setSubTab] = useState<TechnicalSubTab>(() => {
     if (initialSubTab) return initialSubTab;
     if (typeof window !== 'undefined') {
       const h = (window.location.hash || '').toLowerCase();
+      if (h.includes('victron') || h.includes('akku')) return 'victron';
       if (h.includes('setting') || h.includes('asetus')) return 'settings';
-      if (h.includes('battery') || h.includes('akku')) return 'battery';
+      if (h.includes('sahkokaavio')) return 'battery';
+      if (h.includes('hydraulic')) return 'hydraulics';
     }
     try {
       const saved = localStorage.getItem(STORAGE_KEY) as TechnicalSubTab | null;
-      if (saved === 'hydraulics' || saved === 'battery' || saved === 'settings') return saved;
+      if (saved === 'victron' || saved === 'hydraulics' || saved === 'battery' || saved === 'settings') {
+        return saved;
+      }
     } catch {
       // ignore
     }
-    return 'hydraulics';
+    return 'victron';
   });
 
   useEffect(() => {
@@ -53,12 +64,17 @@ export const TechnicalAndSettingsPage: React.FC<TechnicalAndSettingsPageProps> =
     }
   };
 
+  const victronBadge =
+    victron?.connected && victron.battery.soc !== null
+      ? `${victron.battery.soc.toFixed(0)}%`
+      : undefined;
+
   return (
     <div className="page-stack">
       <PageHeader
         icon="🛠️"
         title="Tekniikka & Akku"
-        subtitle="Putkiston hydraulikaavio, 3-vaiheinen akkujärjestelmän sähkökaavio ja Panasonic-asetusmuistio"
+        subtitle="Victron Venus OS -live-seuranta, putkiston hydraulikaavio, akkujärjestelmän sähkökaavio ja Panasonic-asetusmuistio"
       />
 
       <SubTabBar<TechnicalSubTab>
@@ -66,11 +82,18 @@ export const TechnicalAndSettingsPage: React.FC<TechnicalAndSettingsPageProps> =
         onSelect={handleSelectTab}
         ariaLabel="Teknisen tilan näkymät"
         tabs={[
+          { id: 'victron', label: 'Victron Akusto (Live)', icon: '🔋', badge: victronBadge, accentColor: '#4ade80' },
           { id: 'hydraulics', label: 'Hydraulikaavio', icon: '🛠️', accentColor: '#22d3ee' },
-          { id: 'battery', label: 'Sähkö- ja akkukaavio', icon: '🔋', accentColor: '#10b981' },
+          { id: 'battery', label: 'Sähkö- ja akkukaavio', icon: '📐', accentColor: '#10b981' },
           { id: 'settings', label: 'Asetusmuistio', icon: '⚙️', accentColor: '#c084fc' },
         ]}
       />
+
+      {subTab === 'victron' && (
+        <ErrorBoundary>
+          <VictronBatteryView onOpenTrend={onOpenTrend} readOnly={readOnly} />
+        </ErrorBoundary>
+      )}
 
       {subTab === 'hydraulics' && (
         <ErrorBoundary>

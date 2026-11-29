@@ -19,7 +19,7 @@ interface ChartTopicConfig {
   unit: string;
   yAxisId: 'left' | 'right';
   dash?: string;
-  category: 'vilp' | 'smartlife' | 'tapo' | 'electricity' | 'rf433';
+  category: 'vilp' | 'smartlife' | 'tapo' | 'electricity' | 'rf433' | 'victron';
 }
 
 const BASELINE_POWER_KW = 0.55;
@@ -80,6 +80,18 @@ const CHART_TOPICS: ChartTopicConfig[] = [
   { key: 'tapo/kuivausrumpu/energy', label: '⚡ Kuivausrumpu kulutus', color: '#9333ea', unit: 'kWh', yAxisId: 'right', category: 'tapo' },
   { key: 'tapo/ilmanvaihtokone/power', label: '🌀 Ilmanvaihtokone teho', color: '#06b6d4', unit: 'W', yAxisId: 'right', category: 'tapo' },
   { key: 'tapo/ilmanvaihtokone/energy', label: '⚡ Ilmanvaihtokone kulutus', color: '#0891b2', unit: 'kWh', yAxisId: 'right', category: 'tapo' },
+
+  // ─── Victron Akusto & MultiPlus-II ────────────────────────────
+  { key: 'victron/battery/soc', label: '🔋 Akun varaustaso (SoC)', color: '#4ade80', unit: '%', yAxisId: 'right', category: 'victron' },
+  { key: 'victron/battery/power', label: '⚡ Akkuteho', color: '#38bdf8', unit: 'W', yAxisId: 'right', category: 'victron' },
+  { key: 'victron/battery/voltage', label: '🔌 Akun jännite', color: '#22d3ee', unit: 'V', yAxisId: 'right', category: 'victron' },
+  { key: 'victron/battery/current', label: '〰️ Akkuvirta', color: '#34d399', unit: 'A', yAxisId: 'right', category: 'victron' },
+  { key: 'victron/battery/temperature', label: '🌡️ Akun lämpötila', color: '#fb923c', unit: '°C', yAxisId: 'left', category: 'victron' },
+  { key: 'victron/battery/cell_delta_mv', label: '⚖️ Kennoero (Δ mV)', color: '#facc15', unit: 'mV', yAxisId: 'right', dash: '2 2', category: 'victron' },
+  { key: 'victron/inverter/ac_in_power', label: '⚡ MultiPlus AC-in', color: '#f59e0b', unit: 'W', yAxisId: 'right', category: 'victron' },
+  { key: 'victron/inverter/ac_out_power', label: '🏠 MultiPlus AC-out', color: '#c084fc', unit: 'W', yAxisId: 'right', category: 'victron' },
+  { key: 'victron/grid/power', label: '🏛️ Victron Verkkomittari', color: '#f43f5e', unit: 'W', yAxisId: 'right', category: 'victron' },
+  { key: 'victron/system/consumption_power', label: '📊 Victron Kuormat', color: '#a78bfa', unit: 'W', yAxisId: 'right', category: 'victron' },
 ];
 
 type QuickPreset = '1h' | '6h' | '24h' | 'today' | 'yesterday' | '7d' | '30d' | 'custom_day' | 'custom_range';
@@ -433,7 +445,7 @@ export function HistoryChart({ onOpenTrend: _onOpenTrend }: HistoryChartProps = 
     }
   }, [selectedTopics]);
 
-  const [activeCategory, setActiveCategory] = useState<'vilp' | 'smartlife' | 'electricity' | 'tapo' | 'rf433' | 'all'>('vilp');
+  const [activeCategory, setActiveCategory] = useState<'vilp' | 'smartlife' | 'electricity' | 'tapo' | 'rf433' | 'victron' | 'all'>('vilp');
   const [preset, setPreset] = useState<QuickPreset>('24h');
   
   // Custom date controls
@@ -892,6 +904,11 @@ export function HistoryChart({ onOpenTrend: _onOpenTrend }: HistoryChartProps = 
               label: '🔌 Pistorasiat & Kuormat',
               topics: ['tapo/total_power', 'tapo/isovarasto/power', 'tapo/pikkuvarasto/power', 'tapo/pesukone/power'],
             },
+            {
+              id: 'victron',
+              label: '🔋 Victron Akusto',
+              topics: ['victron/battery/soc', 'victron/battery/power', 'victron/inverter/ac_in_power', 'electricity_price'],
+            },
           ].map((pv) => {
             const allSelected = pv.topics.every((t) => selectedTopics.includes(t));
             const someSelected = !allSelected && pv.topics.some((t) => selectedTopics.includes(t));
@@ -1006,6 +1023,7 @@ export function HistoryChart({ onOpenTrend: _onOpenTrend }: HistoryChartProps = 
               ? [{ id: 'rf433', label: `📻 433 MHz RF-anturit (${rfSensorCount})` }]
               : []),
             { id: 'electricity', label: '⚡ Sähkö & Pörssihinta' },
+            { id: 'victron', label: '🔋 Victron Akusto' },
             { id: 'tapo', label: '🔌 Tapo-pistorasiat' },
             { id: 'all', label: 'Kaikki kohteet' },
           ].map(cat => {

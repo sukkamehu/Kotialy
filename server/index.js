@@ -9,6 +9,7 @@ const apiRoutes = require('./routes/api');
 const mqttClient = require('./mqtt-client');
 const zigbeeClient = require('./zigbee-client');
 const rtl433Client = require('./rtl433-client');
+const victronClient = require('./victron-client');
 const nordpoolClient = require('./nordpool-client');
 const weatherClient = require('./weather-client');
 const costCalculator = require('./cost-calculator');
@@ -114,6 +115,7 @@ wss.on('connection', (ws, req) => {
         },
         outdoorLights: outdoorLightsDriver.getStatus(),
         mitsubishi: mitsubishiDriver.getStatus(),
+        victron: victronClient.getStatus(),
         ts: Date.now(),
       })
     );
@@ -182,6 +184,7 @@ mqttClient.init(wsBroadcast, () => {
 });
 zigbeeClient.init(wsBroadcast);
 rtl433Client.init(wsBroadcast);
+victronClient.init(wsBroadcast);
 nordpoolClient.setDb(require('./db'));
 nordpoolClient.startScheduler();
 weatherClient.setDb(require('./db'));

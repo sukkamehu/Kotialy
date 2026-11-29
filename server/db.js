@@ -140,6 +140,11 @@ db.exec(`
     value TEXT NOT NULL
   );
 
+  CREATE TABLE IF NOT EXISTS victron_settings (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+  );
+
   CREATE TABLE IF NOT EXISTS tapo_devices (
     id                 TEXT PRIMARY KEY,
     name               TEXT NOT NULL,
@@ -405,6 +410,14 @@ const stmtGetHerrforsSettings = db.prepare(`SELECT key, value FROM herrfors_sett
 
 const stmtUpsertHerrforsSetting = db.prepare(`
   INSERT INTO herrfors_settings (key, value)
+  VALUES (?, ?)
+  ON CONFLICT(key) DO UPDATE SET value = excluded.value
+`);
+
+const stmtGetVictronSettings = db.prepare(`SELECT key, value FROM victron_settings`);
+
+const stmtUpsertVictronSetting = db.prepare(`
+  INSERT INTO victron_settings (key, value)
   VALUES (?, ?)
   ON CONFLICT(key) DO UPDATE SET value = excluded.value
 `);
@@ -2086,6 +2099,19 @@ function deleteRtl433Device(id) {
   blacklistRtl433Device(id);
 }
 
+function getVictronSettings() {
+  const rows = stmtGetVictronSettings.all();
+  const res = {};
+  for (const r of rows) {
+    res[r.key] = r.value;
+  }
+  return res;
+}
+
+function updateVictronSetting(key, value) {
+  stmtUpsertVictronSetting.run(key, String(value));
+}
+
 module.exports = {
   db,
   sanitizeSensorValue,
@@ -2113,6 +2139,8 @@ module.exports = {
   getHerrforsReadings,
   getHerrforsSettings,
   updateHerrforsSetting,
+  getVictronSettings,
+  updateVictronSetting,
   getHerrforsStats,
   downsampleAndPruneHistory,
   pruneOldHistory,
