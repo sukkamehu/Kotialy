@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { useVictron } from '../hooks/useVictron';
+import { useVictron, useVictronVrm } from '../hooks/useVictron';
 import { SubTabBar } from './SubTabBar';
 import { VictronEssOptimizerPanel } from './VictronEssOptimizerPanel';
 import { VictronProfitView } from './VictronProfitView';
@@ -30,6 +30,7 @@ export const VictronBatteryView: React.FC<VictronBatteryViewProps> = ({
   readOnly = false,
 }) => {
   const { status, loading, saving, error, refresh, updateSettings, sendEssControl } = useVictron();
+  const { vrm, saving: vrmSaving, saveVrmSettings, syncVrm } = useVictronVrm();
   const [showSettings, setShowSettings] = useState(false);
   const [activeView, setActiveView] = useState<'optimizer' | 'profit' | 'hardware'>('optimizer');
 
@@ -38,6 +39,8 @@ export const VictronBatteryView: React.FC<VictronBatteryViewProps> = ({
   const [portInput, setPortInput] = useState('8883');
   const [passwordInput, setPasswordInput] = useState('');
   const [portalIdInput, setPortalIdInput] = useState('');
+  const [vrmTokenInput, setVrmTokenInput] = useState('');
+  const [vrmUseForecast, setVrmUseForecast] = useState(true);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   // ESS Control form drafts (only active when controlEnabled === true)
@@ -53,6 +56,33 @@ export const VictronBatteryView: React.FC<VictronBatteryViewProps> = ({
       if (status.ess.acPowerSetPoint !== null) setGridSetpointDraft(String(status.ess.acPowerSetPoint));
     }
   }, [status?.host, status?.port, status?.portalId, status?.ess.minSocLimit, status?.ess.acPowerSetPoint]);
+
+  useEffect(() => {
+    if (vrm) {
+      setVrmUseForecast(vrm.useForecastInOptimizer);
+    }
+  }, [vrm?.useForecastInOptimizer]);
+
+  const handleSaveVrm = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (readOnly) return;
+    setFeedback(null);
+    const res = await saveVrmSettings({
+      ...(vrmTokenInput.trim() ? { token: vrmTokenInput.trim() } : {}),
+      useForecastInOptimizer: vrmUseForecast,
+    });
+    if (res.ok) {
+      setVrmTokenInput('');
+      setFeedback({
+        type: 'ok',
+        text: res.vrm?.connected
+          ? `VRM yhdistetty kohteeseen "${res.vrm.siteName}" (Site ID ${res.vrm.siteId}).`
+          : 'VRM-asetukset tallennettu.',
+      });
+    } else {
+      setFeedback({ type: 'err', text: res.error || 'VRM-asetusten tallennus epäonnistui' });
+    }
+  };
 
   const handleSaveConnection = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -316,6 +346,50 @@ export const VictronBatteryView: React.FC<VictronBatteryViewProps> = ({
             <div>
               <button type="submit" disabled={saving} className="btn btn-primary" style={{ width: '100%', justifyContent: 'center' }}>
                 {saving ? 'Tallennetaan...' : '💾 Tallenna & Yhdistä'}
+              </button>
+            </div>
+          </form>
+
+          {/* Optional Victron VRM Cloud API Token Form */}
+          <form
+            onSubmit={handleSaveVrm}
+            style={{
+              marginTop: 16,
+              paddingTop: 14,
+              borderTop: '1px solid rgba(255,255,255,0.08)',
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))',
+              gap: 12,
+              alignItems: 'end',
+            }}
+          >
+            <div>
+              <label className="form-label">
+                ☁️ Victron VRM API Token{' '}
+                {vrm?.configured ? (
+                  <span style={{ color: '#4ade80' }}>(tallennettu: {vrm.tokenPreview})</span>
+                ) : (
+                  <span style={{ color: 'var(--text-muted)' }}>(valinnainen pilvituki)</span>
+                )}
+              </label>
+              <input
+                type="password"
+                value={vrmTokenInput}
+                onChange={(e) => setVrmTokenInput(e.target.value)}
+                placeholder={vrm?.configured ? 'Jätä tyhjäksi säilyttääksesi nykyisen' : 'Liitä VRM Access Token'}
+              />
+            </div>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5, cursor: 'pointer', paddingBottom: 8 }}>
+              <input
+                type="checkbox"
+                checked={vrmUseForecast}
+                onChange={(e) => setVrmUseForecast(e.target.checked)}
+              />
+              Hyödynnä VRM-kulutusennustetta ESS-optimoijassa
+            </label>
+            <div>
+              <button type="submit" disabled={vrmSaving} className="btn btn-secondary" style={{ width: '100%', justifyContent: 'center' }}>
+                {vrmSaving ? 'Yhdistetään VRM...' : '☁️ Tallenna & Synkronoi VRM'}
               </button>
             </div>
           </form>
@@ -831,6 +905,115 @@ export const VictronBatteryView: React.FC<VictronBatteryViewProps> = ({
                 </div>
               </form>
             )
+          )}
+        </div>
+      </div>
+
+      {/* Row 4: Victron VRM Cloud Energy Balance & Forecast Card */}
+      <div className="card">
+        <div className="card-header" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <span className="card-icon">☁️</span>
+            <span className="card-title">
+              Victron VRM Pilvi & Energiataseet {vrm?.siteName ? `(${vrm.siteName})` : ''}
+            </span>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <span
+              className="badge"
+              style={
+                vrm?.connected
+                  ? { background: 'rgba(34,197,94,0.14)', color: '#4ade80', border: '1px solid rgba(34,197,94,0.35)' }
+                  : { background: 'rgba(148,163,184,0.12)', color: '#94a3b8', border: '1px solid rgba(148,163,184,0.25)' }
+              }
+            >
+              {vrm?.connected ? `✓ Yhdistetty (Site #${vrm.siteId})` : vrm?.configured ? '⚠️ Ei yhteyttä' : 'Ei konfiguroitu'}
+            </span>
+            {!readOnly && vrm?.configured && (
+              <button type="button" disabled={vrmSaving} className="btn btn-xs btn-secondary" onClick={() => syncVrm()}>
+                🔄 Synkronoi
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className="card-body" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          {!vrm?.configured ? (
+            <div style={{ fontSize: 12.5, color: 'var(--text-muted)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+              <span>
+                Liitä Victron VRM Access Token kohdasta <strong>⚙️ Yhteys & Ohjaus</strong> saadaksesi pilvipohjaiset energiataseet (päivä/kk/vuosi) ja VRM:n koneoppivan kulutusennusteen optimoijan tueksi.
+              </span>
+              {!readOnly && (
+                <button type="button" className="btn btn-xs btn-secondary" onClick={() => setShowSettings(true)}>
+                  ⚙️ Lisää VRM-token
+                </button>
+              )}
+            </div>
+          ) : (
+            <>
+              {vrm.lastError && (
+                <div style={{ fontSize: 12, color: '#f87171', padding: '8px 12px', borderRadius: 8, background: 'rgba(239,68,68,0.1)' }}>
+                  ⚠️ {vrm.lastError}
+                </div>
+              )}
+
+              {vrm.timezoneMismatch && (
+                <div style={{ fontSize: 12, color: '#fbbf24', padding: '8px 12px', borderRadius: 8, background: 'rgba(245,158,11,0.1)', border: '1px solid rgba(245,158,11,0.3)' }}>
+                  🕒 <strong>VRM-aikavyöhykehuomio:</strong> VRM:ssä kohteen aikavyöhyke on <code>{vrm.timezone}</code>. Suositus: vaihda VRM:ssä <em>Settings → General → Timezone</em> asentoon <code>Europe/Helsinki</code>.
+                </div>
+              )}
+
+              {vrm.overallStats && (
+                <div style={{ overflowX: 'auto', borderRadius: 10, border: '1px solid rgba(255,255,255,0.07)' }}>
+                  <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12, fontVariantNumeric: 'tabular-nums' }}>
+                    <thead>
+                      <tr style={{ background: 'rgba(255,255,255,0.04)', borderBottom: '1px solid rgba(255,255,255,0.08)' }}>
+                        <th style={{ padding: '7px 10px', textAlign: 'left', color: 'var(--text-muted)' }}>Jakso (VRM)</th>
+                        <th style={{ padding: '7px 10px', textAlign: 'right', color: 'var(--text-muted)' }}>Verkosta osto</th>
+                        <th style={{ padding: '7px 10px', textAlign: 'right', color: 'var(--text-muted)' }}>Verkkoon myynti</th>
+                        <th style={{ padding: '7px 10px', textAlign: 'right', color: 'var(--text-muted)' }}>Kulutus</th>
+                        <th style={{ padding: '7px 10px', textAlign: 'right', color: 'var(--text-muted)' }}>Aurinko</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {(
+                        [
+                          ['Tänään', vrm.overallStats.today],
+                          ['7 päivää', vrm.overallStats.week],
+                          ['Kuukausi', vrm.overallStats.month],
+                          ['Vuosi', vrm.overallStats.year],
+                        ] as const
+                      ).map(([label, row]) => (
+                        <tr key={label} style={{ borderBottom: '1px solid rgba(255,255,255,0.05)' }}>
+                          <td style={{ padding: '7px 10px', fontWeight: 600 }}>{label}</td>
+                          <td style={{ padding: '7px 10px', textAlign: 'right', color: '#facc15' }}>{row.gridFromKwh.toFixed(1)} kWh</td>
+                          <td style={{ padding: '7px 10px', textAlign: 'right', color: '#c084fc' }}>{row.gridToKwh.toFixed(1)} kWh</td>
+                          <td style={{ padding: '7px 10px', textAlign: 'right', color: '#38bdf8' }}>{row.consumptionKwh.toFixed(1)} kWh</td>
+                          <td style={{ padding: '7px 10px', textAlign: 'right', color: '#4ade80' }}>{row.solarKwh.toFixed(1)} kWh</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+
+              <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, fontSize: 11.5, color: 'var(--text-muted)' }}>
+                <span>
+                  VRM 24 h kulutusennuste:{' '}
+                  <strong style={{ color: 'var(--text-secondary)' }}>{vrm.forecast.total24hConsumptionKwh.toFixed(1)} kWh</strong>{' '}
+                  {vrm.forecast.isUsableForOptimizer
+                    ? '(✓ käytössä ESS-optimoijassa)'
+                    : '(kerää vielä dataa ≥ 6 kWh/vrk ennen aktivointia optimoijassa)'}
+                </span>
+                <span>Päivitetty: {fmtAge(vrm.lastFetchedAt)}</span>
+              </div>
+
+              {vrm.alarms.length > 0 && (
+                <div style={{ padding: '8px 12px', borderRadius: 8, background: 'rgba(239,68,68,0.12)', fontSize: 12, color: '#f87171' }}>
+                  🚨 VRM-hälytykset: {vrm.alarms.map((a) => a.description).join(' · ')}
+                </div>
+              )}
+            </>
           )}
         </div>
       </div>

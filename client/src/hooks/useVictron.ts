@@ -5,6 +5,7 @@ import type {
   VictronOptimizerPlan,
   VictronOptimizerConfig,
   VictronProfitSummary,
+  VictronVrmStatus,
 } from '../types/victron';
 
 let cachedStatus: VictronStatus | null = null;
@@ -325,5 +326,102 @@ export function useVictronProfit() {
     refresh,
     saveInvestment,
     recalculate,
+  };
+}
+
+let cachedVrm: VictronVrmStatus | null = null;
+let lastVrmFetchAt = 0;
+
+export function useVictronVrm() {
+  const [vrm, setVrm] = useState<VictronVrmStatus | null>(cachedVrm);
+  const [loading, setLoading] = useState<boolean>(cachedVrm === null);
+  const [saving, setSaving] = useState<boolean>(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const refresh = useCallback(async (force = false) => {
+    const now = Date.now();
+    if (!force && cachedVrm && now - lastVrmFetchAt < 30000) {
+      setVrm(cachedVrm);
+      setLoading(false);
+      return;
+    }
+    try {
+      const res = await apiFetch('/api/victron/vrm');
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const json: VictronVrmStatus = await res.json();
+      cachedVrm = json;
+      lastVrmFetchAt = Date.now();
+      setVrm(json);
+      setError(null);
+    } catch (err: any) {
+      setError(err.message || 'VRM-tietojen haku epäonnistui');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    refresh(true);
+    const iv = setInterval(() => refresh(true), 60000);
+    return () => clearInterval(iv);
+  }, [refresh]);
+
+  const saveVrmSettings = useCallback(
+    async (payload: { token?: string; siteId?: string; useForecastInOptimizer?: boolean }) => {
+      setSaving(true);
+      setError(null);
+      try {
+        const res = await apiFetch('/api/victron/vrm/settings', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        const json = await res.json();
+        if (!res.ok) throw new Error(json.error || 'VRM-asetusten tallennus epäonnistui');
+        if (json.vrm) {
+          cachedVrm = json.vrm;
+          lastVrmFetchAt = Date.now();
+          setVrm(json.vrm);
+        }
+        return { ok: true, vrm: json.vrm as VictronVrmStatus };
+      } catch (err: any) {
+        setError(err.message);
+        return { ok: false, error: err.message };
+      } finally {
+        setSaving(false);
+      }
+    },
+    []
+  );
+
+  const syncVrm = useCallback(async () => {
+    setSaving(true);
+    setError(null);
+    try {
+      const res = await apiFetch('/api/victron/vrm/sync', { method: 'POST' });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || 'VRM-synkronointi epäonnistui');
+      if (json.vrm) {
+        cachedVrm = json.vrm;
+        lastVrmFetchAt = Date.now();
+        setVrm(json.vrm);
+      }
+      return { ok: true, vrm: json.vrm as VictronVrmStatus };
+    } catch (err: any) {
+      setError(err.message);
+      return { ok: false, error: err.message };
+    } finally {
+      setSaving(false);
+    }
+  }, []);
+
+  return {
+    vrm,
+    loading,
+    saving,
+    error,
+    refresh,
+    saveVrmSettings,
+    syncVrm,
   };
 }

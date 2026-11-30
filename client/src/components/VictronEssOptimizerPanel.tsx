@@ -240,7 +240,10 @@ export const VictronEssOptimizerPanel: React.FC<VictronEssOptimizerPanelProps> =
                 Älykäs Pörssiohjaus & Verkkoon syöttö (ESS)
               </div>
               <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
-                Nord Pool FI ({plan?.horizonHours ?? 0} h ikkuna) · Yö/päiväsiirto · MET-sääennuste
+                Nord Pool FI ({plan?.horizonHours ?? 0} h ikkuna) · Yö/päiväsiirto ·{' '}
+                {plan?.loadForecastSource === 'vrm_blended'
+                  ? 'VRM ML + MET-sääennuste'
+                  : 'MET-sääennuste'}
               </div>
             </div>
 

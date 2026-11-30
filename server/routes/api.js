@@ -2201,6 +2201,7 @@ router.post('/outdoor-lights/override', requireAdmin, express.json(), async (req
 // ─── Victron Energy (Venus OS) Routes ────────────────────────────────────────
 
 const victronClient = require('../victron-client');
+const victronVrmClient = require('../victron-vrm-client');
 const victronEssOptimizer = require('../victron-ess-optimizer');
 const victronProfitCalculator = require('../victron-profit-calculator');
 
@@ -2324,6 +2325,54 @@ router.post('/victron/profit/recalculate', requireAdmin, express.json(), (req, r
       recalculatedCount: recalculated.length,
       summary: victronProfitCalculator.getProfitSummary(),
     });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+/**
+ * GET /api/victron/vrm
+ * Returns Victron VRM cloud energy balance, ML consumption forecast status, and active alarms (never raw token).
+ */
+router.get('/victron/vrm', (req, res) => {
+  try {
+    res.json(victronVrmClient.getStatus());
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+/**
+ * POST /api/victron/vrm/settings
+ * Persist Victron VRM Access Token / forecast toggle in local SQLite and trigger immediate sync.
+ */
+router.post('/victron/vrm/settings', requireAdmin, express.json(), async (req, res) => {
+  try {
+    const vrm = await victronVrmClient.updateSettings(req.body || {});
+    try {
+      victronEssOptimizer.evaluate();
+    } catch {
+      // ignore
+    }
+    res.json({ ok: true, vrm });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+/**
+ * POST /api/victron/vrm/sync
+ * Trigger immediate VRM API v2 refresh.
+ */
+router.post('/victron/vrm/sync', requireAdmin, async (req, res) => {
+  try {
+    const vrm = await victronVrmClient.sync();
+    try {
+      victronEssOptimizer.evaluate();
+    } catch {
+      // ignore
+    }
+    res.json({ ok: true, vrm });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

@@ -17,6 +17,7 @@ const db = require('./db');
 const nordpoolClient = require('./nordpool-client');
 const weatherClient = require('./weather-client');
 const victronClient = require('./victron-client');
+const victronVrmClient = require('./victron-vrm-client');
 
 const DEFAULT_CONFIG = {
   enabled: true,
@@ -275,10 +276,12 @@ function computePlan() {
   const currentHourStart = Math.floor(now / 3600000) * 3600000;
   const horizonEnd = currentHourStart + 48 * 3600000;
 
-  // Fetch Nord Pool 15-min spot prices & weather forecast
+  // Fetch Nord Pool 15-min spot prices, weather forecast & optional VRM ML forecast
   const rawPrices = nordpoolClient.getPrices(currentHourStart, horizonEnd);
   const weatherRows = weatherClient.getForecast(currentHourStart - 3600000, horizonEnd + 3600000);
   const currentQuarter = nordpoolClient.getCurrentPrice();
+  const vrmFc = victronVrmClient.getHourlyForecastForOptimizer();
+  let vrmBlendedHours = 0;
 
   // Map weather forecast by hour start timestamp
   const weatherByHour = new Map();
@@ -378,6 +381,16 @@ function computePlan() {
     }
     const outdoorTempC = weather ? round(weather.temperature, 1) : null;
     let estimatedLoadKw = estimateHouseLoadKw(outdoorTempC, tariff.hour, cfg.baseHouseLoadKw);
+
+    // Blend Victron VRM ML consumption forecast when available & calibrated (>= 6 kWh/day)
+    const vrmEntry = vrmFc.map.get(hTs);
+    if (vrmFc.isUsable && vrmEntry && vrmEntry.consumptionKw > 0.1) {
+      estimatedLoadKw = round(vrmEntry.consumptionKw * 0.55 + estimatedLoadKw * 0.45, 2);
+      vrmBlendedHours++;
+    }
+    if (vrmFc.hasSolar && vrmEntry && vrmEntry.solarKw > 0) {
+      estimatedLoadKw = round(Math.max(0, estimatedLoadKw - vrmEntry.solarKw), 2);
+    }
 
     // Gently blend live measured consumption into the current hour (idx === 0)
     if (idx === 0 && victronStatus?.connected && victronStatus.system?.acConsumptionPower > 50) {
@@ -796,6 +809,7 @@ function computePlan() {
     hardware: hw,
     horizonHours: T,
     hasTomorrowPrices,
+    loadForecastSource: vrmBlendedHours >= 6 ? 'vrm_blended' : 'weather_vilp',
     currentQuarterSpotVat0Cents: currentQuarter ? round(currentQuarter.price / 10, 2) : firstSlot.spotVat0Cents,
     currentDirective,
     execution: lastExecution,

@@ -10,6 +10,7 @@ const mqttClient = require('./mqtt-client');
 const zigbeeClient = require('./zigbee-client');
 const rtl433Client = require('./rtl433-client');
 const victronClient = require('./victron-client');
+const victronVrmClient = require('./victron-vrm-client');
 const victronEssOptimizer = require('./victron-ess-optimizer');
 const victronProfitCalculator = require('./victron-profit-calculator');
 const nordpoolClient = require('./nordpool-client');
@@ -187,6 +188,7 @@ mqttClient.init(wsBroadcast, () => {
 zigbeeClient.init(wsBroadcast);
 rtl433Client.init(wsBroadcast);
 victronClient.init(wsBroadcast);
+victronVrmClient.start();
 nordpoolClient.setDb(require('./db'));
 nordpoolClient.startScheduler();
 weatherClient.setDb(require('./db'));

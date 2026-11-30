@@ -210,6 +210,7 @@ export interface VictronOptimizerPlan {
   };
   horizonHours: number;
   hasTomorrowPrices: boolean;
+  loadForecastSource?: 'vrm_blended' | 'weather_vilp' | string;
   currentQuarterSpotVat0Cents: number | null;
   currentDirective: {
     action: VictronOptimizerAction;
@@ -327,4 +328,42 @@ export interface VictronProfitSummary {
     batteryWearCentsKwh: number;
   };
   ts: number;
+}
+
+export interface VictronVrmPeriodTotals {
+  gridFromKwh: number;
+  gridToKwh: number;
+  consumptionKwh: number;
+  solarKwh: number;
+}
+
+export interface VictronVrmStatus {
+  configured: boolean;
+  connected: boolean;
+  tokenPreview: string | null;
+  useForecastInOptimizer: boolean;
+  siteId: number | null;
+  siteName: string | null;
+  identifier: string | null;
+  timezone: string | null;
+  timezoneMismatch: boolean;
+  lastFetchedAt: number | null;
+  lastError: string | null;
+  overallStats: {
+    today: VictronVrmPeriodTotals;
+    week: VictronVrmPeriodTotals;
+    month: VictronVrmPeriodTotals;
+    year: VictronVrmPeriodTotals;
+  } | null;
+  forecast: {
+    hoursCount: number;
+    total24hConsumptionKwh: number;
+    total24hSolarKwh: number;
+    isUsableForOptimizer: boolean;
+  };
+  alarms: Array<{
+    id: string;
+    description: string;
+    startedAt: number | null;
+  }>;
 }
