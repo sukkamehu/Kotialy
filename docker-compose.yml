@@ -25,6 +25,7 @@ services:
 
   server:
     build: ./server
+    init: true
     restart: unless-stopped
     environment:
       TZ: Europe/Helsinki

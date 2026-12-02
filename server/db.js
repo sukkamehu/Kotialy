@@ -1399,41 +1399,68 @@ function downsampleAndPruneHistory(rawRetentionDays = 14, maxHourlyRetentionDays
     // 1. Delete records older than max hourly retention (default: 3 years)
     const resPruneOld = db.prepare('DELETE FROM sensor_history WHERE recorded_at < ?').run(hourlyCutoffMs);
 
-    // 2. Identify hours with multiple raw records older than rawCutoffMs and aggregate into hourly averages
-    db.exec(`
-      CREATE TEMP TABLE IF NOT EXISTS _downsample_agg AS
-      SELECT 
-        topic,
-        ROUND(AVG(value), 3) AS avg_value,
-        (CAST(recorded_at / 3600000 AS INTEGER) * 3600000) AS hour_ts
-      FROM sensor_history
-      WHERE recorded_at < ${rawCutoffMs} AND recorded_at >= ${hourlyCutoffMs}
-      GROUP BY topic, (CAST(recorded_at / 3600000 AS INTEGER))
-      HAVING COUNT(*) > 1;
-    `);
+    // 2. Downsample in 1-day chunks using an INDEXED temp table so SQLite never does an O(N*M) scan
+    const oldestRow = db.prepare(
+      'SELECT MIN(recorded_at) AS min_ts FROM sensor_history WHERE recorded_at >= ? AND recorded_at < ?'
+    ).get(hourlyCutoffMs, rawCutoffMs);
 
-    const aggCount = db.prepare('SELECT count(*) as c FROM _downsample_agg').get()?.c || 0;
-    let deletedRaw = 0;
+    let totalDeletedRaw = 0;
+    let totalAggCount = 0;
 
-    if (aggCount > 0) {
-      const resDelete = db.prepare(`
-        DELETE FROM sensor_history
-        WHERE recorded_at < ? AND recorded_at >= ?
-          AND EXISTS (
-            SELECT 1 FROM _downsample_agg a
-            WHERE a.topic = sensor_history.topic
-              AND a.hour_ts = (CAST(sensor_history.recorded_at / 3600000 AS INTEGER) * 3600000)
-          )
-      `).run(rawCutoffMs, hourlyCutoffMs);
-      deletedRaw = resDelete.changes;
+    if (oldestRow && oldestRow.min_ts != null) {
+      const DAY_MS = 24 * 60 * 60 * 1000;
+      let chunkStart = Math.floor(oldestRow.min_ts / DAY_MS) * DAY_MS;
 
-      db.exec(`
-        INSERT INTO sensor_history (topic, value, recorded_at)
-        SELECT topic, avg_value, hour_ts FROM _downsample_agg;
+      const stmtCreateAgg = db.prepare(`
+        CREATE TEMP TABLE _downsample_agg AS
+        SELECT
+          topic,
+          ROUND(AVG(value), 3) AS avg_value,
+          (CAST(recorded_at / 3600000 AS INTEGER) * 3600000) AS hour_ts
+        FROM sensor_history
+        WHERE recorded_at >= ? AND recorded_at < ?
+        GROUP BY topic, (CAST(recorded_at / 3600000 AS INTEGER))
+        HAVING COUNT(*) > 1
       `);
-    }
 
-    db.exec('DROP TABLE IF EXISTS _downsample_agg;');
+      while (chunkStart < rawCutoffMs) {
+        const chunkEnd = Math.min(chunkStart + DAY_MS, rawCutoffMs);
+
+        db.exec('DROP TABLE IF EXISTS _downsample_agg;');
+        stmtCreateAgg.run(chunkStart, chunkEnd);
+        const aggCount = db.prepare('SELECT count(*) AS c FROM _downsample_agg').get()?.c || 0;
+
+        if (aggCount > 0) {
+          // Critical: index temp table on (topic, hour_ts) to prevent O(N*M) full scans
+          db.exec('CREATE INDEX _idx_downsample_agg ON _downsample_agg (topic, hour_ts);');
+          db.exec('BEGIN IMMEDIATE;');
+          try {
+            const resDelete = db.prepare(`
+              DELETE FROM sensor_history
+              WHERE recorded_at >= ? AND recorded_at < ?
+                AND EXISTS (
+                  SELECT 1 FROM _downsample_agg a
+                  WHERE a.topic = sensor_history.topic
+                    AND a.hour_ts = (CAST(sensor_history.recorded_at / 3600000 AS INTEGER) * 3600000)
+                )
+            `).run(chunkStart, chunkEnd);
+            db.exec(`
+              INSERT INTO sensor_history (topic, value, recorded_at)
+              SELECT topic, avg_value, hour_ts FROM _downsample_agg;
+            `);
+            db.exec('COMMIT;');
+            totalDeletedRaw += resDelete.changes;
+            totalAggCount += aggCount;
+          } catch (txErr) {
+            try { db.exec('ROLLBACK;'); } catch {}
+            throw txErr;
+          }
+        }
+
+        db.exec('DROP TABLE IF EXISTS _downsample_agg;');
+        chunkStart = chunkEnd;
+      }
+    }
 
     // 3. Prune forecasts (>14 days), APC logs (>60 days), notifications (>60 days)
     const resWeather = db.prepare('DELETE FROM weather_forecast WHERE time < ?').run(now - 14 * 86400000);
@@ -1444,12 +1471,12 @@ function downsampleAndPruneHistory(rawRetentionDays = 14, maxHourlyRetentionDays
       notifPruned = resNotif.changes;
     } catch {}
 
-    console.log(`[DB] Downsampling & maintenance complete: ${deletedRaw} raw samples aggregated into ${aggCount} hourly records. Pruned: ${resPruneOld.changes} ultra-old history, ${resWeather.changes} weather, ${resApc.changes} APC logs, ${notifPruned} notifications.`);
+    console.log(`[DB] Downsampling & maintenance complete: ${totalDeletedRaw} raw samples aggregated into ${totalAggCount} hourly records. Pruned: ${resPruneOld.changes} ultra-old history, ${resWeather.changes} weather, ${resApc.changes} APC logs, ${notifPruned} notifications.`);
 
     return {
       success: true,
-      downsampledHours: aggCount,
-      rawRowsFreed: deletedRaw - aggCount,
+      downsampledHours: totalAggCount,
+      rawRowsFreed: totalDeletedRaw - totalAggCount,
       ultraOldPruned: resPruneOld.changes,
       weatherPruned: resWeather.changes,
       apcPruned: resApc.changes,
