@@ -29,8 +29,8 @@ const DEFAULT_CONFIG = {
   maxChargePowerW: 3500,
   maxDischargePowerW: 4000,
   maxFeedInPowerW: 3500,
-  roundTripEfficiency: 0.88,
-  batteryWearCentsKwh: 1.5,
+  roundTripEfficiency: 0.85,
+  batteryWearCentsKwh: 2.0,
   sellFeeCentsKwh: 0.25,
   minDischargeSpotCents: 6.0, // Minimum VAT-inc spot price (snt/kWh) before discharging battery for self-consumption
   minFeedInSpotCents: 12.0, // Minimum VAT-0 spot price (snt/kWh) before exporting to grid
