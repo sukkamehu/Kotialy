@@ -145,6 +145,7 @@ export interface VictronOptimizerConfig {
   roundTripEfficiency: number;
   batteryWearCentsKwh: number;
   sellFeeCentsKwh: number;
+  minDischargeSpotCents?: number;
   minFeedInSpotCents: number;
   nightStartHour: number;
   nightEndHour: number;

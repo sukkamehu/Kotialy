@@ -85,6 +85,7 @@ export const VictronEssOptimizerPanel: React.FC<VictronEssOptimizerPanelProps> =
     roundTripEfficiencyPct: '88',
     batteryWearCentsKwh: '1.5',
     sellFeeCentsKwh: '0.25',
+    minDischargeSpotCents: '6.0',
     minFeedInSpotCents: '12.0',
     baseHouseLoadKw: '0.55',
   });
@@ -105,6 +106,7 @@ export const VictronEssOptimizerPanel: React.FC<VictronEssOptimizerPanelProps> =
       roundTripEfficiencyPct: String(Math.round(c.roundTripEfficiency * 100)),
       batteryWearCentsKwh: String(c.batteryWearCentsKwh),
       sellFeeCentsKwh: String(c.sellFeeCentsKwh),
+      minDischargeSpotCents: String(c.minDischargeSpotCents ?? 6.0),
       minFeedInSpotCents: String(c.minFeedInSpotCents),
       baseHouseLoadKw: String(c.baseHouseLoadKw),
     });
@@ -157,6 +159,7 @@ export const VictronEssOptimizerPanel: React.FC<VictronEssOptimizerPanelProps> =
       roundTripEfficiency: Math.max(0.7, Math.min(0.98, parseFloat(draft.roundTripEfficiencyPct) / 100)),
       batteryWearCentsKwh: parseFloat(draft.batteryWearCentsKwh),
       sellFeeCentsKwh: parseFloat(draft.sellFeeCentsKwh),
+      minDischargeSpotCents: parseFloat(draft.minDischargeSpotCents),
       minFeedInSpotCents: parseFloat(draft.minFeedInSpotCents),
       baseHouseLoadKw: parseFloat(draft.baseHouseLoadKw),
     });
@@ -481,6 +484,17 @@ export const VictronEssOptimizerPanel: React.FC<VictronEssOptimizerPanelProps> =
                   step="0.5"
                   value={draft.minFeedInSpotCents}
                   onChange={(e) => setDraft({ ...draft, minFeedInSpotCents: e.target.value })}
+                />
+              </div>
+              <div>
+                <label className="form-label">Purun min. pörssihinta (snt/kWh sis. ALV)</label>
+                <input
+                  type="number"
+                  min="0"
+                  max="100"
+                  step="0.5"
+                  value={draft.minDischargeSpotCents}
+                  onChange={(e) => setDraft({ ...draft, minDischargeSpotCents: e.target.value })}
                 />
               </div>
               <div>

@@ -32,6 +32,7 @@ const DEFAULT_CONFIG = {
   roundTripEfficiency: 0.88,
   batteryWearCentsKwh: 1.5,
   sellFeeCentsKwh: 0.25,
+  minDischargeSpotCents: 6.0, // Minimum VAT-inc spot price (snt/kWh) before discharging battery for self-consumption
   minFeedInSpotCents: 12.0, // Minimum VAT-0 spot price (snt/kWh) before exporting to grid
   nightStartHour: 22,
   nightEndHour: 7,
@@ -91,6 +92,7 @@ function getConfig() {
     roundTripEfficiency: parseNum(s.opt_round_trip_eff, DEFAULT_CONFIG.roundTripEfficiency, 0.7, 0.98),
     batteryWearCentsKwh: parseNum(s.opt_battery_wear_cents, DEFAULT_CONFIG.batteryWearCentsKwh, 0, 15),
     sellFeeCentsKwh: parseNum(s.opt_sell_fee_cents, DEFAULT_CONFIG.sellFeeCentsKwh, 0, 5),
+    minDischargeSpotCents: parseNum(s.opt_min_discharge_spot_cents, DEFAULT_CONFIG.minDischargeSpotCents, 0, 100),
     minFeedInSpotCents: parseNum(s.opt_min_feed_in_spot_cents, DEFAULT_CONFIG.minFeedInSpotCents, 0, 100),
     nightStartHour: parseNum(s.opt_night_start_hour, DEFAULT_CONFIG.nightStartHour, 0, 23),
     nightEndHour: parseNum(s.opt_night_end_hour, DEFAULT_CONFIG.nightEndHour, 0, 23),
@@ -467,6 +469,7 @@ function computePlan() {
       maxFeedInKw >= 0.2 &&
       slot.spotVat0Cents >= cfg.minFeedInSpotCents &&
       sellC > 0;
+    const canSelfConsume = slot.spotWithVatCents >= cfg.minDischargeSpotCents;
 
     // Subtle preference for charging during night window (tie-breaker on top of night transfer savings)
     const chargeEffectiveBuyC = slot.isNight ? buyC - nightBonusCents : buyC;
@@ -553,6 +556,7 @@ function computePlan() {
             }
           } else {
             // Action: SELF_CONSUME (covers house load only, zero grid export)
+            if (!canSelfConsume) continue;
             if (selfConsumeKwh < 0.15) continue;
             const realStepCost = remainingLoadKwh * buyC;
             const optStepCost = realStepCost + dischargedBattKwh * halfWear;
@@ -658,7 +662,9 @@ function computePlan() {
       reason =
         socStart <= minSoc + 1
           ? `Akku alarajalla (${minSoc}%) — odotetaan edullista latausikkunaa`
-          : `Keskitason hinta (${slot.buyPriceCents.toFixed(1)} snt/kWh) — säästetään akkua kalliimpiin tunteihin`;
+          : slot.spotWithVatCents < cfg.minDischargeSpotCents
+            ? `Halpa pörssisähkö (${slot.spotWithVatCents.toFixed(1)} snt sis. ALV < ${cfg.minDischargeSpotCents.toFixed(1)} snt raja) — akku levossa, säästetään syklejä`
+            : `Keskitason hinta (${slot.buyPriceCents.toFixed(1)} snt/kWh) — säästetään akkua kalliimpiin tunteihin`;
     }
 
     planSlots.push({
@@ -950,6 +956,7 @@ function updateSettings(updates = {}) {
     roundTripEfficiency: ['opt_round_trip_eff', (v) => String(round(parseNum(v, DEFAULT_CONFIG.roundTripEfficiency, 0.7, 0.98), 2))],
     batteryWearCentsKwh: ['opt_battery_wear_cents', (v) => String(round(parseNum(v, DEFAULT_CONFIG.batteryWearCentsKwh, 0, 15), 2))],
     sellFeeCentsKwh: ['opt_sell_fee_cents', (v) => String(round(parseNum(v, DEFAULT_CONFIG.sellFeeCentsKwh, 0, 5), 2))],
+    minDischargeSpotCents: ['opt_min_discharge_spot_cents', (v) => String(round(parseNum(v, DEFAULT_CONFIG.minDischargeSpotCents, 0, 100), 1))],
     minFeedInSpotCents: ['opt_min_feed_in_spot_cents', (v) => String(round(parseNum(v, DEFAULT_CONFIG.minFeedInSpotCents, 0, 100), 1))],
     nightStartHour: ['opt_night_start_hour', (v) => String(Math.round(parseNum(v, DEFAULT_CONFIG.nightStartHour, 0, 23)))],
     nightEndHour: ['opt_night_end_hour', (v) => String(Math.round(parseNum(v, DEFAULT_CONFIG.nightEndHour, 0, 23)))],
