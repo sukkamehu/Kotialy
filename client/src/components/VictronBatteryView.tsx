@@ -475,23 +475,188 @@ export const VictronBatteryView: React.FC<VictronBatteryViewProps> = ({
           className="metric-box metric-clickable"
           onClick={() =>
             onOpenTrend?.({
-              topic: 'victron/inverter/ac_out_power',
-              label: 'MultiPlus-II AC-lähtö (Kuormat)',
+              topic: 'victron/system/consumption_power',
+              label: 'Talon kokonaiskulutus',
               unit: 'W',
               color: '#c084fc',
-              currentValue: inv?.acOutPower,
+              currentValue: sys?.acConsumptionPower,
             })
           }
         >
-          <span className="metric-label">🏠 AC-kuorma (Out) ↗</span>
+          <span className="metric-label">🏠 Talon kulutus ↗</span>
           <span className="metric-value" style={{ fontSize: 24, color: '#c084fc' }}>
-            {fmtPower(inv?.acOutPower ?? sys?.acConsumptionPower)}
+            {fmtPower(sys?.acConsumptionPower ?? inv?.acOutPower)}
           </span>
           <span style={{ fontSize: 11.5, color: 'var(--text-muted)', fontVariantNumeric: 'tabular-nums' }}>
             Verkkomittari: {fmtPower(grid?.power)}
           </span>
         </div>
       </div>
+
+      {/* Live 3-Phase Breakdown Card (L1 / L2 / L3 & Total — always visible) */}
+      {(sys || grid?.connected) && (() => {
+        const totalLoadW = sys?.acConsumptionPower ?? 0;
+        const phasesData = [
+          {
+            id: 'l1' as const,
+            label: 'L1 (MultiPlus)',
+            loadW: sys?.acConsumptionL1 ?? null,
+            gridPhase: grid?.l1 ?? null,
+            color: '#38bdf8',
+            loadTopic: 'victron/system/consumption_l1_power',
+            gridTopic: 'victron/grid/l1_power',
+          },
+          {
+            id: 'l2' as const,
+            label: 'L2',
+            loadW: sys?.acConsumptionL2 ?? null,
+            gridPhase: grid?.l2 ?? null,
+            color: '#34d399',
+            loadTopic: 'victron/system/consumption_l2_power',
+            gridTopic: 'victron/grid/l2_power',
+          },
+          {
+            id: 'l3' as const,
+            label: 'L3',
+            loadW: sys?.acConsumptionL3 ?? null,
+            gridPhase: grid?.l3 ?? null,
+            color: '#fbbf24',
+            loadTopic: 'victron/system/consumption_l3_power',
+            gridTopic: 'victron/grid/l3_power',
+          },
+        ];
+        const l1ExportA = grid?.l1?.current != null && grid.l1.current < 0 ? Math.abs(grid.l1.current) : 0;
+
+        return (
+          <div className="card" style={{ padding: '12px 16px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 10 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <span style={{ fontSize: 15 }}>⚡</span>
+                <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--text-primary)' }}>
+                  Reaaliaikainen vaihejako (L1 / L2 / L3 & Yhteensä)
+                </span>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 11.5, color: 'var(--text-muted)' }}>
+                {l1ExportA > 0.2 ? (
+                  <span
+                    className="badge"
+                    style={{
+                      background: l1ExportA >= 14.5 ? 'rgba(239,68,68,0.18)' : 'rgba(56,189,248,0.14)',
+                      color: l1ExportA >= 14.5 ? '#f87171' : '#38bdf8',
+                      border: `1px solid ${l1ExportA >= 14.5 ? 'rgba(239,68,68,0.45)' : 'rgba(56,189,248,0.35)'}`,
+                    }}
+                  >
+                    🛡️ L1 mittarivienti: {l1ExportA.toFixed(1)} A / 16 A
+                  </span>
+                ) : (
+                  <span>🛡️ L1 mittariraja: max 16 A</span>
+                )}
+              </div>
+            </div>
+
+            <div className="metrics-grid metrics-grid-4" style={{ gap: 10 }}>
+              {phasesData.map((p) => {
+                const sharePct = totalLoadW > 0 && p.loadW != null
+                  ? Math.max(0, Math.min(100, Math.round((p.loadW / totalLoadW) * 100)))
+                  : 0;
+                const gridP = p.gridPhase?.power ?? null;
+                const gridI = p.gridPhase?.current ?? null;
+                const gridV = p.gridPhase?.voltage ?? null;
+                const isExporting = gridP !== null && gridP < -20;
+                return (
+                  <div
+                    key={p.id}
+                    className="metric-box metric-clickable"
+                    style={{ padding: '10px 12px', gap: 4 }}
+                    title={`Klikkaa nähdäksesi ${p.label} kulutustrendin`}
+                    onClick={() =>
+                      onOpenTrend?.({
+                        topic: p.loadTopic,
+                        label: `Talon kulutus ${p.label}`,
+                        unit: 'W',
+                        color: p.color,
+                        currentValue: p.loadW,
+                      })
+                    }
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <span style={{ fontSize: 11.5, fontWeight: 700, color: p.color }}>{p.label} ↗</span>
+                      <span style={{ fontSize: 10.5, color: 'var(--text-muted)', fontVariantNumeric: 'tabular-nums' }}>
+                        {sharePct}%
+                      </span>
+                    </div>
+
+                    <div style={{ fontSize: 18, fontWeight: 800, color: 'var(--text-primary)', fontVariantNumeric: 'tabular-nums' }}>
+                      {fmtPower(p.loadW)}
+                    </div>
+
+                    <div style={{ height: 4, borderRadius: 99, background: 'rgba(255,255,255,0.07)', overflow: 'hidden', margin: '2px 0' }}>
+                      <div style={{ width: `${sharePct}%`, height: '100%', background: p.color, borderRadius: 99, transition: 'width 0.4s ease' }} />
+                    </div>
+
+                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, color: 'var(--text-muted)', fontVariantNumeric: 'tabular-nums' }}>
+                      <span>
+                        Mittari:{' '}
+                        <strong style={{ color: isExporting ? '#4ade80' : 'var(--text-secondary)' }}>
+                          {gridP !== null ? `${gridP > 0 ? '+' : ''}${fmtPower(gridP)}` : '—'}
+                        </strong>
+                      </span>
+                      <span>
+                        {gridI !== null ? `${gridI.toFixed(1)} A` : '—'}
+                        {gridV !== null ? ` · ${Math.round(gridV)}V` : ''}
+                      </span>
+                    </div>
+                  </div>
+                );
+              })}
+
+              {/* Total column */}
+              <div
+                className="metric-box metric-clickable"
+                style={{
+                  padding: '10px 12px',
+                  gap: 4,
+                  background: 'rgba(167, 139, 250, 0.08)',
+                  border: '1px solid rgba(167, 139, 250, 0.25)',
+                }}
+                title="Klikkaa nähdäksesi talon kokonaiskulutuksen trendin"
+                onClick={() =>
+                  onOpenTrend?.({
+                    topic: 'victron/system/consumption_power',
+                    label: 'Talon kokonaiskulutus',
+                    unit: 'W',
+                    color: '#a78bfa',
+                    currentValue: sys?.acConsumptionPower,
+                  })
+                }
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <span style={{ fontSize: 11.5, fontWeight: 700, color: '#c084fc' }}>Yhteensä (3-vaihe) ↗</span>
+                  <span style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>100%</span>
+                </div>
+
+                <div style={{ fontSize: 18, fontWeight: 800, color: '#c084fc', fontVariantNumeric: 'tabular-nums' }}>
+                  {fmtPower(sys?.acConsumptionPower)}
+                </div>
+
+                <div style={{ height: 4, borderRadius: 99, background: 'rgba(192,132,252,0.2)', overflow: 'hidden', margin: '2px 0' }}>
+                  <div style={{ width: '100%', height: '100%', background: 'linear-gradient(90deg, #38bdf8, #34d399, #fbbf24)', borderRadius: 99 }} />
+                </div>
+
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, color: 'var(--text-muted)', fontVariantNumeric: 'tabular-nums' }}>
+                  <span>
+                    Mittari netto:{' '}
+                    <strong style={{ color: (grid?.power ?? 0) < -20 ? '#4ade80' : '#f43f5e' }}>
+                      {grid?.power != null ? `${grid.power > 0 ? '+' : ''}${fmtPower(grid.power)}` : '—'}
+                    </strong>
+                  </span>
+                  <span>{grid?.frequency != null ? `${grid.frequency.toFixed(1)} Hz` : ''}</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Sub-navigation between Smart ESS Spot Optimizer, Savings/ROI Calculator, and Hardware Details */}
       <SubTabBar<'optimizer' | 'profit' | 'hardware'>
