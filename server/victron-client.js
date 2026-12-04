@@ -61,7 +61,9 @@ const SYSTEM_STATE_LABELS = {
   8: 'Läpikytkentä',
   9: 'Invertteri',
   10: 'Tehonlisäys',
-  256: 'Purku estetty',
+  244: 'Sustain',
+  252: 'Ulkoinen ohjaus (ESS)',
+  256: 'ESS Purku',
   257: 'Sustain',
   258: 'Uudelleenlataus',
   259: 'Ajastettu lataus',
@@ -262,10 +264,14 @@ function handleMessage(topic, payloadBuf) {
     } else if (service === 'grid' && instance === gridInst) {
       if (subpath === 'Ac/Power') persistHistoryMetric('victron/grid/power', Math.round(value));
     } else if (service === 'system' && instance === '0') {
-      if (subpath === 'Dc/Battery/Soc' && !battInst) {
+      if (subpath === 'Dc/Battery/Soc' && (!battInst || getNum('battery', battInst, 'Soc') === null)) {
         persistHistoryMetric('victron/battery/soc', round(value, 1));
-      } else if (subpath === 'Dc/Battery/Power' && !battInst) {
+      } else if (subpath === 'Dc/Battery/Power') {
         persistHistoryMetric('victron/battery/power', Math.round(value));
+      } else if (subpath === 'Dc/Battery/Current') {
+        persistHistoryMetric('victron/battery/current', round(value, 1));
+      } else if (subpath === 'Dc/Battery/Voltage' && (!battInst || getNum('battery', battInst, 'Dc/0/Voltage') === null)) {
+        persistHistoryMetric('victron/battery/voltage', round(value, 2));
       } else if (subpath === 'Ac/Consumption/L1/Power' || subpath === 'Ac/Consumption/L2/Power' || subpath === 'Ac/Consumption/L3/Power') {
         const p1 = getNum('system', '0', 'Ac/Consumption/L1/Power') || 0;
         const p2 = getNum('system', '0', 'Ac/Consumption/L2/Power') || 0;
@@ -369,21 +375,38 @@ function buildStatus() {
   // ── Inverter / VE.Bus ─────────────────────────────────────────
   const vebusState = vebusInst ? getNum('vebus', vebusInst, 'State') : null;
   const vebusMode = vebusInst ? getNum('vebus', vebusInst, 'Mode') : null;
+  const invAcInPower = vebusInst ? round(getNum('vebus', vebusInst, 'Ac/ActiveIn/P'), 0) : null;
+  const invDcPower = vebusInst ? round(getNum('vebus', vebusInst, 'Dc/0/Power'), 0) : null;
+  const hub4ModeEarly = getNum('settings', '0', 'Settings/CGwacs/Hub4Mode');
+
+  // In Victron ESS mode, VE.Bus reports state 3/4/5 (Bulk/Absorption/Float) even while inverting/discharging into the grid
+  let inverterStateLabel = vebusState !== null ? (VEBUS_STATE_LABELS[vebusState] || `Tila ${vebusState}`) : 'Ei dataa';
+  if (vebusState !== null && (vebusState === 3 || vebusState === 4 || vebusState === 5) && hub4ModeEarly !== null) {
+    const effPower = invDcPower ?? battPower;
+    if ((effPower !== null && effPower < -25) || (invAcInPower !== null && invAcInPower < -25)) {
+      inverterStateLabel = 'ESS Purku (Invertteri)';
+    } else if (effPower !== null && effPower > 25) {
+      inverterStateLabel = vebusState === 3 ? 'ESS Lataus (Bulk)' : vebusState === 4 ? 'ESS Lataus (Absorptio)' : 'ESS Ylläpito';
+    } else {
+      inverterStateLabel = 'ESS Valmiustila';
+    }
+  }
+
   const inverter = {
     instance: vebusInst,
     connected: vebusInst !== null && (getNum('vebus', vebusInst, 'Ac/ActiveIn/Connected') === 1 || vebusState !== null),
     productName: vebusInst ? (getVal('vebus', vebusInst, 'ProductName') || 'Victron VE.Bus') : null,
     stateCode: vebusState,
-    stateLabel: vebusState !== null ? (VEBUS_STATE_LABELS[vebusState] || `Tila ${vebusState}`) : 'Ei dataa',
+    stateLabel: inverterStateLabel,
     modeCode: vebusMode,
     modeLabel: vebusMode !== null ? (VEBUS_MODE_LABELS[vebusMode] || `Tila ${vebusMode}`) : '—',
     phases: vebusInst ? (getNum('vebus', vebusInst, 'Ac/NumberOfPhases') || 1) : 1,
     nominalPowerW: vebusInst ? round(getNum('vebus', vebusInst, 'Ac/Out/NominalInverterPower') ?? getNum('vebus', vebusInst, 'Ac/Out/L1/NominalInverterPower'), 0) : null,
     acInConnected: vebusInst ? getNum('vebus', vebusInst, 'Ac/ActiveIn/Connected') === 1 : false,
     currentLimitA: vebusInst ? round(getNum('vebus', vebusInst, 'Ac/ActiveIn/CurrentLimit'), 1) : null,
-    acInPower: vebusInst ? round(getNum('vebus', vebusInst, 'Ac/ActiveIn/P'), 0) : null,
+    acInPower: invAcInPower,
     acOutPower: vebusInst ? round(getNum('vebus', vebusInst, 'Ac/Out/P'), 0) : null,
-    dcPower: vebusInst ? round(getNum('vebus', vebusInst, 'Dc/0/Power'), 0) : null,
+    dcPower: invDcPower,
     dcVoltage: vebusInst ? round(getNum('vebus', vebusInst, 'Dc/0/Voltage'), 2) : null,
     dcCurrent: vebusInst ? round(getNum('vebus', vebusInst, 'Dc/0/Current'), 1) : null,
     acIn: {
