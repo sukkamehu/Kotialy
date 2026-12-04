@@ -263,6 +263,12 @@ function handleMessage(topic, payloadBuf) {
       else if (subpath === 'Ac/Out/P') persistHistoryMetric('victron/inverter/ac_out_power', Math.round(value));
     } else if (service === 'grid' && instance === gridInst) {
       if (subpath === 'Ac/Power') persistHistoryMetric('victron/grid/power', Math.round(value));
+      else if (subpath === 'Ac/L1/Power') persistHistoryMetric('victron/grid/l1_power', Math.round(value));
+      else if (subpath === 'Ac/L2/Power') persistHistoryMetric('victron/grid/l2_power', Math.round(value));
+      else if (subpath === 'Ac/L3/Power') persistHistoryMetric('victron/grid/l3_power', Math.round(value));
+      else if (subpath === 'Ac/L1/Current') persistHistoryMetric('victron/grid/l1_current', round(value, 2));
+      else if (subpath === 'Ac/L2/Current') persistHistoryMetric('victron/grid/l2_current', round(value, 2));
+      else if (subpath === 'Ac/L3/Current') persistHistoryMetric('victron/grid/l3_current', round(value, 2));
     } else if (service === 'system' && instance === '0') {
       if (subpath === 'Dc/Battery/Soc' && (!battInst || getNum('battery', battInst, 'Soc') === null)) {
         persistHistoryMetric('victron/battery/soc', round(value, 1));
@@ -273,10 +279,13 @@ function handleMessage(topic, payloadBuf) {
       } else if (subpath === 'Dc/Battery/Voltage' && (!battInst || getNum('battery', battInst, 'Dc/0/Voltage') === null)) {
         persistHistoryMetric('victron/battery/voltage', round(value, 2));
       } else if (subpath === 'Ac/Consumption/L1/Power' || subpath === 'Ac/Consumption/L2/Power' || subpath === 'Ac/Consumption/L3/Power') {
-        const p1 = getNum('system', '0', 'Ac/Consumption/L1/Power') || 0;
-        const p2 = getNum('system', '0', 'Ac/Consumption/L2/Power') || 0;
-        const p3 = getNum('system', '0', 'Ac/Consumption/L3/Power') || 0;
-        persistHistoryMetric('victron/system/consumption_power', Math.round(p1 + p2 + p3));
+        const p1 = getNum('system', '0', 'Ac/Consumption/L1/Power');
+        const p2 = getNum('system', '0', 'Ac/Consumption/L2/Power');
+        const p3 = getNum('system', '0', 'Ac/Consumption/L3/Power');
+        if (subpath === 'Ac/Consumption/L1/Power' && p1 !== null) persistHistoryMetric('victron/system/consumption_l1_power', Math.round(p1));
+        if (subpath === 'Ac/Consumption/L2/Power' && p2 !== null) persistHistoryMetric('victron/system/consumption_l2_power', Math.round(p2));
+        if (subpath === 'Ac/Consumption/L3/Power' && p3 !== null) persistHistoryMetric('victron/system/consumption_l3_power', Math.round(p3));
+        persistHistoryMetric('victron/system/consumption_power', Math.round((p1 || 0) + (p2 || 0) + (p3 || 0)));
       }
     }
   }
@@ -382,10 +391,10 @@ function buildStatus() {
   // In Victron ESS mode, VE.Bus reports state 3/4/5 (Bulk/Absorption/Float) even while inverting/discharging into the grid
   let inverterStateLabel = vebusState !== null ? (VEBUS_STATE_LABELS[vebusState] || `Tila ${vebusState}`) : 'Ei dataa';
   if (vebusState !== null && (vebusState === 3 || vebusState === 4 || vebusState === 5) && hub4ModeEarly !== null) {
-    const effPower = invDcPower ?? battPower;
-    if ((effPower !== null && effPower < -25) || (invAcInPower !== null && invAcInPower < -25)) {
+    const effPower = battPower ?? invDcPower;
+    if ((effPower !== null && effPower < -60) || (invAcInPower !== null && invAcInPower < -60)) {
       inverterStateLabel = 'ESS Purku (Invertteri)';
-    } else if (effPower !== null && effPower > 25) {
+    } else if (effPower !== null && effPower > 80) {
       inverterStateLabel = vebusState === 3 ? 'ESS Lataus (Bulk)' : vebusState === 4 ? 'ESS Lataus (Absorptio)' : 'ESS Ylläpito';
     } else {
       inverterStateLabel = 'ESS Valmiustila';
@@ -634,11 +643,38 @@ function connect() {
     console.error(`[Victron] MQTTS error (${cfg.host}:${cfg.port}):`, err.message);
   });
 
-  // Throttled WebSocket broadcast every 2s when new Victron packets arrive
+  // Fast 2s broadcast & real-time 16A single-phase grid meter export guard (Caruna/Herrfors 16A limit on L1)
+  const MAX_GRID_PHASE_EXPORT_A = 15.5; // Safe margin below 16.0 A grid meter limit
   broadcastTimer = setInterval(() => {
     if (dirty && wsBroadcastFn) {
       dirty = false;
-      wsBroadcastFn({ type: 'victron_update', victron: buildStatus() });
+      const st = buildStatus();
+      wsBroadcastFn({ type: 'victron_update', victron: st });
+
+      // Real-time L1 grid export guard: if discharging and L1 export approaches/exceeds 15.5A, immediately cap MaxDischargePower
+      if (st.controlEnabled && st.connected && st.ess?.maxDischargePower > 0 && st.inverter?.phases === 1) {
+        const l1V = st.grid?.l1?.voltage || 230;
+        const l1LoadW = Math.max(0, st.system?.acConsumptionL1 || 0);
+        const maxSafeDischargeW = Math.max(500, Math.round(l1LoadW + MAX_GRID_PHASE_EXPORT_A * l1V));
+        const l1GridCurrent = st.grid?.l1?.current;
+
+        if (
+          (l1GridCurrent !== null && l1GridCurrent < -MAX_GRID_PHASE_EXPORT_A) ||
+          st.ess.maxDischargePower > maxSafeDischargeW + 150
+        ) {
+          const cappedW = Math.min(st.ess.maxDischargePower, maxSafeDischargeW);
+          if (cappedW < st.ess.maxDischargePower - 50) {
+            try {
+              writeEssControl({ maxDischargePower: cappedW }, { onlyChanged: true });
+              console.log(
+                `[Victron] 🛡️ 16A L1 mittarisuoja: rajoitettiin MaxDischargePower ${st.ess.maxDischargePower} W -> ${cappedW} W (L1 kuorma ${l1LoadW} W, L1 mittarivirta ${l1GridCurrent ?? '?'} A)`
+              );
+            } catch {
+              // ignore guard write errors
+            }
+          }
+        }
+      }
     }
   }, 2000);
 }

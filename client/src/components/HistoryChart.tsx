@@ -90,8 +90,15 @@ const CHART_TOPICS: ChartTopicConfig[] = [
   { key: 'victron/battery/cell_delta_mv', label: '⚖️ Kennoero (Δ mV)', color: '#facc15', unit: 'mV', yAxisId: 'right', dash: '2 2', category: 'victron' },
   { key: 'victron/inverter/ac_in_power', label: '⚡ MultiPlus AC-in', color: '#f59e0b', unit: 'W', yAxisId: 'right', category: 'victron' },
   { key: 'victron/inverter/ac_out_power', label: '🏠 MultiPlus AC-out', color: '#c084fc', unit: 'W', yAxisId: 'right', category: 'victron' },
-  { key: 'victron/grid/power', label: '🏛️ Victron Verkkomittari', color: '#f43f5e', unit: 'W', yAxisId: 'right', category: 'victron' },
-  { key: 'victron/system/consumption_power', label: '📊 Victron Kuormat', color: '#a78bfa', unit: 'W', yAxisId: 'right', category: 'victron' },
+  { key: 'victron/grid/power', label: '🏛️ Sähkömittari (yhteensä)', color: '#f43f5e', unit: 'W', yAxisId: 'right', category: 'victron' },
+  { key: 'victron/grid/l1_power', label: '🏛️ Mittari L1 (MultiPlus)', color: '#fb7185', unit: 'W', yAxisId: 'right', dash: '3 3', category: 'victron' },
+  { key: 'victron/grid/l2_power', label: '🏛️ Mittari L2', color: '#fda4af', unit: 'W', yAxisId: 'right', dash: '3 3', category: 'victron' },
+  { key: 'victron/grid/l3_power', label: '🏛️ Mittari L3', color: '#e11d48', unit: 'W', yAxisId: 'right', dash: '3 3', category: 'victron' },
+  { key: 'victron/grid/l1_current', label: '⚡ Mittarivirta L1 (max -16A)', color: '#f97316', unit: 'A', yAxisId: 'right', category: 'victron' },
+  { key: 'victron/system/consumption_power', label: '🏠 Talon kokonaiskulutus', color: '#a78bfa', unit: 'W', yAxisId: 'right', category: 'victron' },
+  { key: 'victron/system/consumption_l1_power', label: '🏠 Kulutus L1', color: '#38bdf8', unit: 'W', yAxisId: 'right', dash: '2 2', category: 'victron' },
+  { key: 'victron/system/consumption_l2_power', label: '🏠 Kulutus L2', color: '#34d399', unit: 'W', yAxisId: 'right', dash: '2 2', category: 'victron' },
+  { key: 'victron/system/consumption_l3_power', label: '🏠 Kulutus L3', color: '#fbbf24', unit: 'W', yAxisId: 'right', dash: '2 2', category: 'victron' },
 ];
 
 type QuickPreset = '1h' | '6h' | '24h' | 'today' | 'yesterday' | '7d' | '30d' | 'custom_day' | 'custom_range';

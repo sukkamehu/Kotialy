@@ -194,9 +194,20 @@ function getEffectiveHardwareLimits(victronStatus, cfg) {
     }
   }
 
+  // Respect single-phase 16A grid meter export limit (Caruna/Herrfors: max 16A exported to meter on L1).
+  // House L1 load can still be fed on top of the 15.5A meter budget!
   let hwDischargeCapW = cfg.maxDischargePowerW;
   if (nominalW !== null && nominalW > 0 && nominalW * phases < hwDischargeCapW) {
     hwDischargeCapW = Math.round(nominalW * phases);
+  }
+  if (phases === 1 && victronStatus?.connected) {
+    const l1Voltage = victronStatus?.grid?.l1?.voltage || 230;
+    const l1HouseLoadW = Math.max(0, victronStatus?.system?.acConsumptionL1 || 0);
+    const maxMeterExportW = Math.round(15.5 * l1Voltage); // 15.5 A margin under 16 A grid meter limit
+    const safeL1DischargeW = Math.max(500, Math.round(l1HouseLoadW + maxMeterExportW));
+    if (safeL1DischargeW < hwDischargeCapW) {
+      hwDischargeCapW = safeL1DischargeW;
+    }
   }
 
   const hwFeedInCapW = Math.min(cfg.maxFeedInPowerW, hwDischargeCapW);
