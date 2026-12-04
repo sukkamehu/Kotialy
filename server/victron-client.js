@@ -203,7 +203,7 @@ function persistHistoryMetric(topic, value) {
   if (value === null || value === undefined || !isFinite(value)) return;
   const str = String(value);
   updateState(topic, str);
-  maybeAppendHistory(topic, value);
+  maybeAppendHistory(topic, value, 60_000);
 }
 
 function handleMessage(topic, payloadBuf) {

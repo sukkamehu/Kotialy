@@ -647,13 +647,14 @@ function appendHistory(topic, value) {
 /**
  * Append history only if enough time has passed since the last record.
  */
-function maybeAppendHistory(topic, value, intervalMs) {
+function maybeAppendHistory(topic, value, intervalMs = 60_000) {
   try {
     const sanitized = sanitizeSensorValue(topic, value);
     if (!sanitized || !sanitized.isNumeric) return false;
 
+    const effectiveInterval = Number.isFinite(intervalMs) && intervalMs >= 0 ? intervalMs : 60_000;
     const last = stmtGetLatestHistory.get(topic);
-    if (!last || Date.now() - Number(last.recorded_at) >= intervalMs) {
+    if (!last || Date.now() - Number(last.recorded_at) >= effectiveInterval) {
       appendHistory(topic, sanitized.value);
       return true;
     }
