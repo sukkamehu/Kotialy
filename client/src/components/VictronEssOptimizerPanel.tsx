@@ -65,10 +65,11 @@ export const VictronEssOptimizerPanel: React.FC<VictronEssOptimizerPanelProps> =
   readOnly = false,
   onUnlockControl,
 }) => {
-  const { plan, loading, saving, error, updateOptimizerSettings, recompute } = useVictronOptimizer();
+  const { plan, loading, saving, error, updateOptimizerSettings, recompute, setManualOverride } = useVictronOptimizer();
   const [showConfig, setShowConfig] = useState(false);
   const [viewMode, setViewMode] = useState<'chart' | 'table'>('chart');
   const [selectedIdx, setSelectedIdx] = useState<number>(0);
+  const [overrideDurationMin, setOverrideDurationMin] = useState<number>(15);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   // Settings form state
@@ -309,6 +310,160 @@ export const VictronEssOptimizerPanel: React.FC<VictronEssOptimizerPanelProps> =
             </div>
           )}
         </div>
+
+        {/* Pikapakotus (Manuaalinen ohitus: Purku / Lataus / Lepo — esim. esittelyyn) */}
+        {!readOnly && (
+          <div
+            style={{
+              marginTop: 12,
+              padding: '10px 14px',
+              borderRadius: 10,
+              background: plan?.manualOverride?.active
+                ? 'rgba(245, 158, 11, 0.10)'
+                : 'rgba(255, 255, 255, 0.025)',
+              border: plan?.manualOverride?.active
+                ? '1px solid rgba(245, 158, 11, 0.45)'
+                : '1px solid rgba(255, 255, 255, 0.07)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              flexWrap: 'wrap',
+              gap: 10,
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-primary)' }}>
+                ⚡ Pikapakotus:
+              </span>
+
+              {/* Duration pills */}
+              <div style={{ display: 'inline-flex', gap: 4, background: 'rgba(0,0,0,0.25)', padding: 3, borderRadius: 8 }}>
+                {[
+                  { min: 15, label: '15 min' },
+                  { min: 30, label: '30 min' },
+                  { min: 60, label: '1 h' },
+                  { min: 120, label: '2 h' },
+                ].map((opt) => (
+                  <button
+                    key={opt.min}
+                    type="button"
+                    onClick={() => setOverrideDurationMin(opt.min)}
+                    style={{
+                      padding: '3px 8px',
+                      borderRadius: 6,
+                      border: 'none',
+                      fontSize: 11,
+                      fontWeight: overrideDurationMin === opt.min ? 700 : 500,
+                      background: overrideDurationMin === opt.min ? 'rgba(56,189,248,0.25)' : 'transparent',
+                      color: overrideDurationMin === opt.min ? '#38bdf8' : 'var(--text-muted)',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+
+              {/* Action force buttons */}
+              <button
+                type="button"
+                disabled={saving}
+                onClick={async () => {
+                  setFeedback(null);
+                  const res = await setManualOverride('SELF_CONSUME', overrideDurationMin);
+                  if (res.ok) {
+                    setFeedback({ type: 'ok', text: `Pakotettu purku aktivoitu (${overrideDurationMin} min) — akku syöttää talon kuormaa.` });
+                  }
+                }}
+                className="btn btn-xs"
+                style={{
+                  background: plan?.manualOverride?.active && plan.manualOverride.action === 'SELF_CONSUME'
+                    ? 'rgba(251, 146, 60, 0.28)'
+                    : 'rgba(251, 146, 60, 0.12)',
+                  border: '1px solid rgba(251, 146, 60, 0.5)',
+                  color: '#fb923c',
+                  fontWeight: 700,
+                }}
+              >
+                ⚡ Pakota purku
+              </button>
+
+              <button
+                type="button"
+                disabled={saving}
+                onClick={async () => {
+                  setFeedback(null);
+                  const res = await setManualOverride('CHARGE', overrideDurationMin);
+                  if (res.ok) {
+                    setFeedback({ type: 'ok', text: `Pakotettu lataus aktivoitu (${overrideDurationMin} min) — akku lataa verkosta.` });
+                  }
+                }}
+                className="btn btn-xs"
+                style={{
+                  background: plan?.manualOverride?.active && plan.manualOverride.action === 'CHARGE'
+                    ? 'rgba(74, 222, 128, 0.28)'
+                    : 'rgba(74, 222, 128, 0.12)',
+                  border: '1px solid rgba(74, 222, 128, 0.5)',
+                  color: '#4ade80',
+                  fontWeight: 700,
+                }}
+              >
+                🔋 Pakota lataus
+              </button>
+
+              <button
+                type="button"
+                disabled={saving}
+                onClick={async () => {
+                  setFeedback(null);
+                  const res = await setManualOverride('HOLD', overrideDurationMin);
+                  if (res.ok) {
+                    setFeedback({ type: 'ok', text: `Pakotettu lepo aktivoitu (${overrideDurationMin} min).` });
+                  }
+                }}
+                className="btn btn-xs"
+                style={{
+                  background: plan?.manualOverride?.active && plan.manualOverride.action === 'HOLD'
+                    ? 'rgba(148, 163, 184, 0.28)'
+                    : 'rgba(148, 163, 184, 0.10)',
+                  border: '1px solid rgba(148, 163, 184, 0.4)',
+                  color: '#cbd5e1',
+                  fontWeight: 600,
+                }}
+              >
+                ⏸️ Lepo
+              </button>
+            </div>
+
+            {plan?.manualOverride?.active && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <span style={{ fontSize: 11.5, color: '#fbbf24', fontWeight: 600 }}>
+                  ⏱️ Jäljellä ~{plan.manualOverride.remainingMin} min
+                </span>
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={async () => {
+                    setFeedback(null);
+                    const res = await setManualOverride('AUTO', 0);
+                    if (res.ok) {
+                      setFeedback({ type: 'ok', text: 'Pikapakotus poistettu — palattu automaattiseen pörssiohjaukseen.' });
+                    }
+                  }}
+                  className="btn btn-xs"
+                  style={{
+                    background: 'rgba(239, 68, 68, 0.15)',
+                    border: '1px solid rgba(239, 68, 68, 0.45)',
+                    color: '#f87171',
+                    fontWeight: 700,
+                  }}
+                >
+                  ✕ Palauta automaatio
+                </button>
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Warning if optimizer wants active control but Victron read-only master lock is still enabled */}
         {cfg && !cfg.dryRun && !victronStatus?.controlEnabled && (

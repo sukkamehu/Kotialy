@@ -226,6 +226,12 @@ export interface VictronOptimizerPlan {
     buyPriceCents: number | null;
     sellPriceCents: number | null;
   };
+  manualOverride?: {
+    active: boolean;
+    action: VictronOptimizerAction | null;
+    until: number;
+    remainingMin: number;
+  };
   execution: {
     state: 'INIT' | 'DRY_RUN' | 'ACTIVE' | 'LOCKED_READ_ONLY' | 'OFFLINE' | 'DISABLED' | 'ERROR';
     ts: number | null;

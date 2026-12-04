@@ -4,6 +4,7 @@ import type {
   VictronStatus,
   VictronOptimizerPlan,
   VictronOptimizerConfig,
+  VictronOptimizerAction,
   VictronProfitSummary,
   VictronVrmStatus,
 } from '../types/victron';
@@ -220,6 +221,31 @@ export function useVictronOptimizer() {
     }
   }, []);
 
+  const setManualOverride = useCallback(async (action: VictronOptimizerAction | 'AUTO' | null, durationMinutes = 15) => {
+    setSaving(true);
+    setError(null);
+    try {
+      const res = await apiFetch('/api/victron/optimizer/override', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action, durationMinutes }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || 'Pikapakotus epäonnistui');
+      if (json.plan) {
+        cachedPlan = json.plan;
+        lastPlanFetchAt = Date.now();
+        setPlan(json.plan);
+      }
+      return { ok: true, plan: json.plan as VictronOptimizerPlan };
+    } catch (err: any) {
+      setError(err.message);
+      return { ok: false, error: err.message };
+    } finally {
+      setSaving(false);
+    }
+  }, []);
+
   return {
     plan,
     loading,
@@ -228,6 +254,7 @@ export function useVictronOptimizer() {
     refresh,
     updateOptimizerSettings,
     recompute,
+    setManualOverride,
   };
 }
 

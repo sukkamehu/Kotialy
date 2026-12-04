@@ -2288,6 +2288,20 @@ router.post('/victron/optimizer/recompute', requireAdmin, (req, res) => {
 });
 
 /**
+ * POST /api/victron/optimizer/override
+ * Temporarily force battery discharge (SELF_CONSUME), charge (CHARGE), hold (HOLD), or clear (AUTO).
+ */
+router.post('/victron/optimizer/override', requireAdmin, express.json(), (req, res) => {
+  try {
+    const { action, durationMinutes } = req.body || {};
+    const plan = victronEssOptimizer.setManualOverride(action, durationMinutes);
+    res.json({ ok: true, plan });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+/**
  * GET /api/victron/profit
  * Returns realized 15-min Victron ESS savings, grid feed-in revenue, daily/monthly ledger, and ROI metrics.
  */

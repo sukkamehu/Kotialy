@@ -751,6 +751,24 @@ function computePlan() {
   let activeReason = firstSlot.reason;
   let safetyOverride = null;
 
+  // Check for active manual quick-override (Pakota purku / Pakota lataus / Pakota lepo)
+  const manualOverride = getManualOverride();
+  if (manualOverride.active) {
+    activeAction = manualOverride.action;
+    if (activeAction === 'SELF_CONSUME') {
+      activePowerW = Math.round(hw.effectiveMaxDischargeW);
+    } else if (activeAction === 'CHARGE') {
+      activePowerW = Math.round(hw.effectiveMaxChargeW);
+    } else {
+      activePowerW = 0;
+    }
+    const untilStr = new Date(manualOverride.until).toLocaleTimeString('fi-FI', {
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+    activeReason = `Manuaalinen pikapakotus: ${ACTION_META[activeAction].label} (jäljellä ~${manualOverride.remainingMin} min · klo ${untilStr} asti)`;
+  }
+
   // Apply real-time hardware / BMS safety overrides to current directive
   const batt = victronStatus?.battery;
   const sys = victronStatus?.system;
@@ -787,13 +805,23 @@ function computePlan() {
     activePowerW = 0;
     safetyOverride = `Akku alarajalla (${batt.soc}% <= ${cfg.minSocPct}%)`;
     activeReason = `Varaustaso saavutti alarajan (${cfg.minSocPct}%) — siirrytään lepotilaan.`;
-  } else if (activeAction === 'CHARGE' && batt?.soc !== null && batt.soc >= cfg.targetChargeSocPct - 0.5) {
+  } else if (
+    activeAction === 'CHARGE' &&
+    batt?.soc !== null &&
+    batt.soc >= (manualOverride.active ? 99.5 : cfg.targetChargeSocPct - 0.5)
+  ) {
     activeAction = 'HOLD';
     activePowerW = 0;
-    activeReason = `Tavoitevaraus (${cfg.targetChargeSocPct}%) saavutettu — odotetaan seuraavaa vaihetta.`;
+    activeReason = manualOverride.active
+      ? 'Akku on täynnä (100 %) — pakotettu lataus päättyi.'
+      : `Tavoitevaraus (${cfg.targetChargeSocPct}%) saavutettu — odotetaan seuraavaa vaihetta.`;
   }
 
-  const essPayload = buildEssPayloadForAction(activeAction, activePowerW, cfg, hw);
+  const effectiveCfg =
+    manualOverride.active && activeAction === 'CHARGE'
+      ? { ...cfg, targetChargeSocPct: 100 }
+      : cfg;
+  const essPayload = buildEssPayloadForAction(activeAction, activePowerW, effectiveCfg, hw);
 
   const currentDirective = {
     action: activeAction,
@@ -818,6 +846,7 @@ function computePlan() {
     loadForecastSource: vrmBlendedHours >= 6 ? 'vrm_blended' : 'weather_vilp',
     currentQuarterSpotVat0Cents: currentQuarter ? round(currentQuarter.price / 10, 2) : firstSlot.spotVat0Cents,
     currentDirective,
+    manualOverride,
     execution: lastExecution,
     summary: {
       totalChargeKwh: round(totalChargeKwh, 1),
@@ -942,6 +971,45 @@ function evaluate() {
   }
 }
 
+function getManualOverride() {
+  const s = db.getVictronSettings();
+  const action = s.opt_override_action || null;
+  const until = Number(s.opt_override_until || 0);
+  const now = Date.now();
+  const validActions = ['SELF_CONSUME', 'CHARGE', 'HOLD'];
+  if (action && validActions.includes(action) && until > now) {
+    return {
+      active: true,
+      action,
+      until,
+      remainingMin: Math.max(1, Math.ceil((until - now) / 60000)),
+    };
+  }
+  return {
+    active: false,
+    action: null,
+    until: 0,
+    remainingMin: 0,
+  };
+}
+
+function setManualOverride(action, durationMinutes = 15) {
+  const validActions = ['SELF_CONSUME', 'CHARGE', 'HOLD'];
+  const mins = Number(durationMinutes);
+  if (!action || action === 'AUTO' || !validActions.includes(action) || !isFinite(mins) || mins <= 0) {
+    db.updateVictronSetting('opt_override_action', '');
+    db.updateVictronSetting('opt_override_until', '0');
+  } else {
+    const clampedMin = Math.max(5, Math.min(480, Math.round(mins)));
+    const until = Date.now() + clampedMin * 60 * 1000;
+    db.updateVictronSetting('opt_override_action', action);
+    db.updateVictronSetting('opt_override_until', String(until));
+  }
+
+  lastAppliedSignature = null;
+  return evaluate();
+}
+
 function updateSettings(updates = {}) {
   const map = {
     enabled: ['opt_enabled', (v) => (v ? '1' : '0')],
@@ -1007,4 +1075,6 @@ module.exports = {
   getPlan,
   getConfig,
   updateSettings,
+  getManualOverride,
+  setManualOverride,
 };
