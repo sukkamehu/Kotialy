@@ -500,8 +500,11 @@ function sanitizeSensorValue(topic, value) {
     return { isNumeric: true, value: val };
   }
 
-  // 2. Battery percentage (%) — 0% to 100%
-  if (lower.includes('battery') || lower.includes('paristo')) {
+  // 2. Battery percentage (%) — 0% to 100% (exclude Victron battery power/current/voltage/temp/delta topics)
+  if (
+    !lower.startsWith('victron/') &&
+    (lower.includes('battery') || lower.includes('paristo'))
+  ) {
     if (val < 0 || val > 100) return null;
     return { isNumeric: true, value: Math.round(val) };
   }
