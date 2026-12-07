@@ -521,8 +521,8 @@ function computePlan() {
           const chargeAcKwh = deltaBattKwh / etaCh;
           if (chargeAcKwh > maxChargeKw + 0.05) continue;
 
-          // Objective includes real cost + wear + gentle night tie-breaker
-          const optStepCost = (loadKwh + chargeAcKwh) * chargeEffectiveBuyC + deltaBattKwh * halfWear;
+          // Objective includes real cost + wear + gentle night tie-breaker (only on charged energy, never house load)
+          const optStepCost = loadKwh * buyC + chargeAcKwh * chargeEffectiveBuyC + deltaBattKwh * halfWear;
           const realStepCost = (loadKwh + chargeAcKwh) * buyC;
           const total = optStepCost + dp[t + 1][j];
           if (total < bestCost) {
