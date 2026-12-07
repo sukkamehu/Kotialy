@@ -2263,7 +2263,7 @@ router.get('/victron/optimizer', (req, res) => {
 
 /**
  * POST /api/victron/optimizer/settings
- * Update ESS optimizer parameters (dryRun, allowGridFeedIn, minSocPct, targetChargeSocPct, powers, thresholds).
+ * Update ESS optimizer parameters (enabled, allowGridFeedIn, minSocPct, targetChargeSocPct, powers, thresholds).
  */
 router.post('/victron/optimizer/settings', requireAdmin, express.json(), (req, res) => {
   try {

@@ -134,7 +134,6 @@ export type VictronOptimizerAction = 'CHARGE' | 'FEED_IN' | 'SELF_CONSUME' | 'HO
 
 export interface VictronOptimizerConfig {
   enabled: boolean;
-  dryRun: boolean;
   allowGridFeedIn: boolean;
   preferNightCharging: boolean;
   minSocPct: number;
@@ -233,7 +232,7 @@ export interface VictronOptimizerPlan {
     remainingMin: number;
   };
   execution: {
-    state: 'INIT' | 'DRY_RUN' | 'ACTIVE' | 'LOCKED_READ_ONLY' | 'OFFLINE' | 'DISABLED' | 'ERROR';
+    state: 'INIT' | 'ACTIVE' | 'LOCKED_READ_ONLY' | 'OFFLINE' | 'DISABLED' | 'ERROR';
     ts: number | null;
     appliedWrites: Array<{ topic: string; value: number }>;
     message: string;

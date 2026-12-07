@@ -75,7 +75,6 @@ export const VictronEssOptimizerPanel: React.FC<VictronEssOptimizerPanelProps> =
   // Settings form state
   const [draft, setDraft] = useState({
     enabled: true,
-    dryRun: true,
     allowGridFeedIn: true,
     preferNightCharging: true,
     minSocPct: '15',
@@ -96,7 +95,6 @@ export const VictronEssOptimizerPanel: React.FC<VictronEssOptimizerPanelProps> =
     const c = plan.config;
     setDraft({
       enabled: c.enabled,
-      dryRun: c.dryRun,
       allowGridFeedIn: c.allowGridFeedIn,
       preferNightCharging: c.preferNightCharging,
       minSocPct: String(c.minSocPct),
@@ -149,7 +147,6 @@ export const VictronEssOptimizerPanel: React.FC<VictronEssOptimizerPanelProps> =
     setFeedback(null);
     const res = await updateOptimizerSettings({
       enabled: draft.enabled,
-      dryRun: draft.dryRun,
       allowGridFeedIn: draft.allowGridFeedIn,
       preferNightCharging: draft.preferNightCharging,
       minSocPct: parseFloat(draft.minSocPct),
@@ -168,23 +165,6 @@ export const VictronEssOptimizerPanel: React.FC<VictronEssOptimizerPanelProps> =
       setFeedback({ type: 'ok', text: 'Optimoijan parametrit tallennettu ja 24–48h suunnitelma laskettu uudelleen.' });
     } else {
       setFeedback({ type: 'err', text: res.error || 'Tallennus epäonnistui' });
-    }
-  };
-
-  const handleToggleDryRun = async () => {
-    if (readOnly || !plan) return;
-    setFeedback(null);
-    const nextDryRun = !plan.config.dryRun;
-    const res = await updateOptimizerSettings({ dryRun: nextDryRun });
-    if (res.ok) {
-      setFeedback({
-        type: 'ok',
-        text: nextDryRun
-          ? 'Optimoija palautettu turvalliseen simulaatiotilaan (Dry-Run).'
-          : victronStatus?.controlEnabled
-          ? 'Aktiivinen pörssiohjaus otettu käyttöön! ESS-asetukset synkronoidaan Venus OS:lle.'
-          : 'Simulaatiotila poistettu — avaa vielä Victronin pääohjauslukko aktivoidaksesi kirjoitukset.',
-      });
     }
   };
 
@@ -220,9 +200,6 @@ export const VictronEssOptimizerPanel: React.FC<VictronEssOptimizerPanelProps> =
   const execBadge = (() => {
     if (!cfg?.enabled) {
       return { text: '⏸️ Optimoija pois päältä', bg: 'rgba(100,116,139,0.16)', color: '#94a3b8', border: 'rgba(148,163,184,0.35)' };
-    }
-    if (cfg.dryRun) {
-      return { text: '🧪 Simulaatiotila (Dry-Run)', bg: 'rgba(56,189,248,0.15)', color: '#38bdf8', border: 'rgba(56,189,248,0.4)' };
     }
     if (!victronStatus?.controlEnabled) {
       return { text: '🔒 Odottaa ESS-ohjauslukon avausta', bg: 'rgba(245,158,11,0.15)', color: '#f59e0b', border: 'rgba(245,158,11,0.4)' };
@@ -283,14 +260,6 @@ export const VictronEssOptimizerPanel: React.FC<VictronEssOptimizerPanelProps> =
                 }}
               >
                 {cfg?.allowGridFeedIn ? '💸 Myynti: SALLITTU' : '🚫 Myynti: ESTETTY'}
-              </button>
-              <button
-                type="button"
-                disabled={saving}
-                onClick={handleToggleDryRun}
-                className={`btn btn-xs ${cfg?.dryRun ? 'btn-secondary' : 'btn-success'}`}
-              >
-                {cfg?.dryRun ? '⚡ Aktivoi ohjaus' : '🧪 Palaa simulaatioon'}
               </button>
               <button
                 type="button"
@@ -466,7 +435,7 @@ export const VictronEssOptimizerPanel: React.FC<VictronEssOptimizerPanelProps> =
         )}
 
         {/* Warning if optimizer wants active control but Victron read-only master lock is still enabled */}
-        {cfg && !cfg.dryRun && !victronStatus?.controlEnabled && (
+        {cfg && cfg.enabled && !victronStatus?.controlEnabled && (
           <div
             style={{
               marginTop: 12,
@@ -547,14 +516,6 @@ export const VictronEssOptimizerPanel: React.FC<VictronEssOptimizerPanelProps> =
                   onChange={(e) => setDraft({ ...draft, enabled: e.target.checked })}
                 />
                 Optimoija päällä
-              </label>
-              <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, cursor: 'pointer' }}>
-                <input
-                  type="checkbox"
-                  checked={draft.dryRun}
-                  onChange={(e) => setDraft({ ...draft, dryRun: e.target.checked })}
-                />
-                Simulaatiotila (Dry-Run, ei kirjoita Venus OS:lle)
               </label>
               <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, cursor: 'pointer' }}>
                 <input

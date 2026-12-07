@@ -8,8 +8,7 @@
  *  - Live Victron Venus OS battery SoC, installed capacity (~32.2 kWh), inverter phase/current limits, and BMS safety states
  *
  * SAFETY BY DESIGN:
- *  - Defaults to `dryRun: true` (simulation / planning preview only).
- *  - Even if `dryRun: false`, all Venus OS writes are strictly gated by `victron-client.js` `controlEnabled === true`.
+ *  - All Venus OS writes are strictly gated by `victron-client.js` `controlEnabled === true`.
  *  - Enforces LiFePO4 cold-temp charge protection (< 2 °C), BMS alarm/block checks, and minSoC floor protection.
  */
 
@@ -21,7 +20,6 @@ const victronVrmClient = require('./victron-vrm-client');
 
 const DEFAULT_CONFIG = {
   enabled: true,
-  dryRun: true, // Simulation mode until user explicitly activates live control
   allowGridFeedIn: true,
   preferNightCharging: true,
   minSocPct: 15,
@@ -81,7 +79,6 @@ function getConfig() {
   const s = db.getVictronSettings();
   return {
     enabled: parseBool(s.opt_enabled, DEFAULT_CONFIG.enabled),
-    dryRun: parseBool(s.opt_dry_run, DEFAULT_CONFIG.dryRun),
     allowGridFeedIn: parseBool(s.opt_allow_feed_in, DEFAULT_CONFIG.allowGridFeedIn),
     preferNightCharging: parseBool(s.opt_prefer_night_charging, DEFAULT_CONFIG.preferNightCharging),
     minSocPct: parseNum(s.opt_min_soc_pct, DEFAULT_CONFIG.minSocPct, 5, 80),
@@ -901,14 +898,6 @@ function evaluate() {
         message: 'ESS-optimoija on pois päältä.',
         safetyOverride: null,
       };
-    } else if (cfg.dryRun) {
-      lastExecution = {
-        state: 'DRY_RUN',
-        ts: Date.now(),
-        appliedWrites: [],
-        message: `Simulaatiotila: suunniteltu komento ${directive.actionLabel} (ei kirjoitusta Venus OS:lle).`,
-        safetyOverride: directive.safetyOverride,
-      };
     } else if (!victronStatus.controlEnabled) {
       lastExecution = {
         state: 'LOCKED_READ_ONLY',
@@ -1024,7 +1013,6 @@ function setManualOverride(action, durationMinutes = 15) {
 function updateSettings(updates = {}) {
   const map = {
     enabled: ['opt_enabled', (v) => (v ? '1' : '0')],
-    dryRun: ['opt_dry_run', (v) => (v ? '1' : '0')],
     allowGridFeedIn: ['opt_allow_feed_in', (v) => (v ? '1' : '0')],
     preferNightCharging: ['opt_prefer_night_charging', (v) => (v ? '1' : '0')],
     minSocPct: ['opt_min_soc_pct', (v) => String(parseNum(v, DEFAULT_CONFIG.minSocPct, 5, 80))],
