@@ -79,6 +79,8 @@ export const VictronEssOptimizerPanel: React.FC<VictronEssOptimizerPanelProps> =
     preferNightCharging: true,
     minSocPct: '15',
     targetChargeSocPct: '95',
+    autoBalanceEnabled: true,
+    autoBalanceIntervalDays: '14',
     maxChargePowerW: '3500',
     maxDischargePowerW: '4000',
     maxFeedInPowerW: '3500',
@@ -99,6 +101,8 @@ export const VictronEssOptimizerPanel: React.FC<VictronEssOptimizerPanelProps> =
       preferNightCharging: c.preferNightCharging,
       minSocPct: String(c.minSocPct),
       targetChargeSocPct: String(c.targetChargeSocPct),
+      autoBalanceEnabled: c.autoBalanceEnabled ?? true,
+      autoBalanceIntervalDays: String(c.autoBalanceIntervalDays ?? 14),
       maxChargePowerW: String(c.maxChargePowerW),
       maxDischargePowerW: String(c.maxDischargePowerW),
       maxFeedInPowerW: String(c.maxFeedInPowerW),
@@ -151,6 +155,8 @@ export const VictronEssOptimizerPanel: React.FC<VictronEssOptimizerPanelProps> =
       preferNightCharging: draft.preferNightCharging,
       minSocPct: parseFloat(draft.minSocPct),
       targetChargeSocPct: parseFloat(draft.targetChargeSocPct),
+      autoBalanceEnabled: draft.autoBalanceEnabled,
+      autoBalanceIntervalDays: parseFloat(draft.autoBalanceIntervalDays),
       maxChargePowerW: parseFloat(draft.maxChargePowerW),
       maxDischargePowerW: parseFloat(draft.maxDischargePowerW),
       maxFeedInPowerW: parseFloat(draft.maxFeedInPowerW),
@@ -245,6 +251,26 @@ export const VictronEssOptimizerPanel: React.FC<VictronEssOptimizerPanelProps> =
             >
               {plan?.hasTomorrowPrices ? '✓ Huomisen hinnat mukana' : '⏳ Huomisen hinnat ~14:00'}
             </span>
+
+            {plan?.autoBalance?.enabled && (
+              <span
+                className="badge"
+                title={
+                  plan.autoBalance.lastFullChargeTs
+                    ? `Viimeisin 100 % tasapainotus: ${new Date(plan.autoBalance.lastFullChargeTs).toLocaleDateString('fi-FI')} (${plan.autoBalance.daysSinceFull} pv sitten, väli ${plan.autoBalance.intervalDays} pv)`
+                    : `Akku ei ole vielä käynyt 100 %:ssa — optimoija lataa täyteen halvimmalla jaksolla (väli ${plan.autoBalance.intervalDays} pv)`
+                }
+                style={
+                  plan.autoBalance.due
+                    ? { background: 'rgba(56,189,248,0.15)', color: '#38bdf8', border: '1px solid rgba(56,189,248,0.4)' }
+                    : { background: 'rgba(148,163,184,0.12)', color: 'var(--text-muted)', border: '1px solid rgba(148,163,184,0.25)' }
+                }
+              >
+                {plan.autoBalance.due
+                  ? '🔋 100 % BMS-balansointi vuorossa'
+                  : `🔋 BMS 100 %: ${plan.autoBalance.daysSinceFull ?? 0}/${plan.autoBalance.intervalDays} pv`}
+              </span>
+            )}
           </div>
 
           {!readOnly && (
@@ -533,6 +559,14 @@ export const VictronEssOptimizerPanel: React.FC<VictronEssOptimizerPanelProps> =
                 />
                 Suosi yölatausta (22–07)
               </label>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  checked={draft.autoBalanceEnabled}
+                  onChange={(e) => setDraft({ ...draft, autoBalanceEnabled: e.target.checked })}
+                />
+                Automaattinen 100 % BMS-balansointi
+              </label>
             </div>
 
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 12 }}>
@@ -556,6 +590,17 @@ export const VictronEssOptimizerPanel: React.FC<VictronEssOptimizerPanelProps> =
                   step="1"
                   value={draft.targetChargeSocPct}
                   onChange={(e) => setDraft({ ...draft, targetChargeSocPct: e.target.value })}
+                />
+              </div>
+              <div>
+                <label className="form-label">BMS 100 % balansointiväli (pv)</label>
+                <input
+                  type="number"
+                  min="3"
+                  max="60"
+                  step="1"
+                  value={draft.autoBalanceIntervalDays}
+                  onChange={(e) => setDraft({ ...draft, autoBalanceIntervalDays: e.target.value })}
                 />
               </div>
               <div>

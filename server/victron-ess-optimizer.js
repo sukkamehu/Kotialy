@@ -24,6 +24,8 @@ const DEFAULT_CONFIG = {
   preferNightCharging: true,
   minSocPct: 15,
   targetChargeSocPct: 95,
+  autoBalanceEnabled: true, // Periodically charge LiFePO4 to 100% during cheapest night for BMS calibration & cell balancing
+  autoBalanceIntervalDays: 14,
   maxChargePowerW: 3500,
   maxDischargePowerW: 4000,
   maxFeedInPowerW: 3500,
@@ -83,6 +85,8 @@ function getConfig() {
     preferNightCharging: parseBool(s.opt_prefer_night_charging, DEFAULT_CONFIG.preferNightCharging),
     minSocPct: parseNum(s.opt_min_soc_pct, DEFAULT_CONFIG.minSocPct, 5, 80),
     targetChargeSocPct: parseNum(s.opt_target_charge_soc_pct, DEFAULT_CONFIG.targetChargeSocPct, 30, 100),
+    autoBalanceEnabled: parseBool(s.opt_auto_balance_enabled, DEFAULT_CONFIG.autoBalanceEnabled),
+    autoBalanceIntervalDays: parseNum(s.opt_auto_balance_interval_days, DEFAULT_CONFIG.autoBalanceIntervalDays, 3, 60),
     maxChargePowerW: parseNum(s.opt_max_charge_w, DEFAULT_CONFIG.maxChargePowerW, 500, 15000),
     maxDischargePowerW: parseNum(s.opt_max_discharge_w, DEFAULT_CONFIG.maxDischargePowerW, 500, 15000),
     maxFeedInPowerW: parseNum(s.opt_max_feed_in_w, DEFAULT_CONFIG.maxFeedInPowerW, 0, 15000),
@@ -318,6 +322,7 @@ function computePlan() {
   const tomorrowMidnight = new Date();
   tomorrowMidnight.setHours(24, 0, 0, 0);
   const hasTomorrowPrices = sortedHours.some((ts) => ts >= tomorrowMidnight.getTime() + 6 * 3600000);
+  const autoBalance = getAutoBalanceStatus(cfg, victronStatus, now);
 
   if (sortedHours.length === 0) {
     const fallbackDirective = {
@@ -334,6 +339,7 @@ function computePlan() {
       computedAt: now,
       config: cfg,
       hardware: hw,
+      autoBalance,
       horizonHours: 0,
       hasTomorrowPrices: false,
       currentQuarterSpotVat0Cents: currentQuarter ? round(currentQuarter.price / 10, 2) : null,
@@ -423,8 +429,9 @@ function computePlan() {
   // ── Backward Dynamic Programming (Bellman) ──────────────────────────────────
   const T = slotsInput.length;
   const capacityKwh = Math.max(5, hw.capacityKwh);
-  const minSoc = Math.min(cfg.minSocPct, cfg.targetChargeSocPct - 5);
-  const maxSoc = Math.max(cfg.targetChargeSocPct, minSoc + 5);
+  const effectiveTargetSoc = autoBalance.due ? 100 : cfg.targetChargeSocPct;
+  const minSoc = Math.min(cfg.minSocPct, effectiveTargetSoc - 5);
+  const maxSoc = Math.max(effectiveTargetSoc, minSoc + 5);
 
   // Discretize SoC in 1% steps (e.g., 15%..95% -> 81 states, ~0.32 kWh precision on 32.2 kWh bank)
   const SOC_STEP = 1;
@@ -775,6 +782,21 @@ function computePlan() {
       minute: '2-digit',
     });
     activeReason = `Manuaalinen pikapakotus: ${ACTION_META[activeAction].label} (jäljellä ~${manualOverride.remainingMin} min · klo ${untilStr} asti)`;
+  } else if (autoBalance.due) {
+    const dpReachesFull = planSlots.slice(0, 24).some((s) => s.socEnd >= 100);
+    if (activeAction === 'CHARGE') {
+      activeReason = `${activeReason} (sis. 100 % BMS-balansointi)`;
+    } else if (!dpReachesFull) {
+      const next24 = planSlots.slice(0, Math.min(24, planSlots.length));
+      const sorted24 = [...next24].map((s) => s.buyPriceCents).sort((a, b) => a - b);
+      const cheapThreshold = sorted24[Math.min(1, sorted24.length - 1)];
+      if (firstSlot.buyPriceCents <= cheapThreshold + 0.05) {
+        activeAction = 'CHARGE';
+        activePowerW = Math.round(Math.min(hw.effectiveMaxChargeW, 3000));
+        activeReason =
+          '🔋 Automaattinen 100 % BMS-balansointilataus (halvin jakso — täysi kalibrointi ja kennojen tasapainotus).';
+      }
+    }
   }
 
   // Apply real-time hardware / BMS safety overrides to current directive
@@ -816,17 +838,19 @@ function computePlan() {
   } else if (
     activeAction === 'CHARGE' &&
     batt?.soc !== null &&
-    batt.soc >= (manualOverride.active ? 99.5 : cfg.targetChargeSocPct - 0.5)
+    batt.soc >= (manualOverride.active || autoBalance.due ? 99.5 : cfg.targetChargeSocPct - 0.5)
   ) {
     activeAction = 'HOLD';
     activePowerW = 0;
     activeReason = manualOverride.active
       ? 'Akku on täynnä (100 %) — pakotettu lataus päättyi.'
+      : autoBalance.due
+      ? 'Akku saavutti 100 % — BMS-balansointi valmis, palataan normaaliin tavoitteeseen.'
       : `Tavoitevaraus (${cfg.targetChargeSocPct}%) saavutettu — odotetaan seuraavaa vaihetta.`;
   }
 
   const effectiveCfg =
-    manualOverride.active && activeAction === 'CHARGE'
+    (manualOverride.active || autoBalance.due) && activeAction === 'CHARGE'
       ? { ...cfg, targetChargeSocPct: 100 }
       : cfg;
   const essPayload = buildEssPayloadForAction(activeAction, activePowerW, effectiveCfg, hw);
@@ -849,6 +873,7 @@ function computePlan() {
     computedAt: now,
     config: cfg,
     hardware: hw,
+    autoBalance,
     horizonHours: T,
     hasTomorrowPrices,
     loadForecastSource: vrmBlendedHours >= 6 ? 'vrm_blended' : 'weather_vilp',
@@ -971,6 +996,37 @@ function evaluate() {
   }
 }
 
+function getAutoBalanceStatus(cfg, victronStatus, now = Date.now()) {
+  const s = db.getVictronSettings();
+  let lastFullChargeTs = Number(s.opt_last_full_charge_ts || 0) || null;
+
+  const batt = victronStatus?.battery;
+  if (victronStatus?.connected && batt && batt.soc !== null && batt.soc !== undefined) {
+    const isFull =
+      batt.soc >= 99.5 || (batt.soc >= 99 && Math.abs(batt.power || 0) <= 150);
+    if (isFull && (!lastFullChargeTs || now - lastFullChargeTs >= 5 * 60_000)) {
+      db.updateVictronSetting('opt_last_full_charge_ts', String(now));
+      lastFullChargeTs = now;
+    }
+  }
+
+  const intervalMs = cfg.autoBalanceIntervalDays * 86400_000;
+  const daysSinceFull = lastFullChargeTs ? round((now - lastFullChargeTs) / 86400_000, 1) : null;
+  const due = Boolean(
+    cfg.autoBalanceEnabled && (!lastFullChargeTs || now - lastFullChargeTs >= intervalMs)
+  );
+  const nextDueAt = lastFullChargeTs ? lastFullChargeTs + intervalMs : now;
+
+  return {
+    enabled: Boolean(cfg.autoBalanceEnabled),
+    intervalDays: cfg.autoBalanceIntervalDays,
+    lastFullChargeTs,
+    daysSinceFull,
+    due,
+    nextDueAt,
+  };
+}
+
 function getManualOverride() {
   const s = db.getVictronSettings();
   const action = s.opt_override_action || null;
@@ -1017,6 +1073,8 @@ function updateSettings(updates = {}) {
     preferNightCharging: ['opt_prefer_night_charging', (v) => (v ? '1' : '0')],
     minSocPct: ['opt_min_soc_pct', (v) => String(parseNum(v, DEFAULT_CONFIG.minSocPct, 5, 80))],
     targetChargeSocPct: ['opt_target_charge_soc_pct', (v) => String(parseNum(v, DEFAULT_CONFIG.targetChargeSocPct, 30, 100))],
+    autoBalanceEnabled: ['opt_auto_balance_enabled', (v) => (v ? '1' : '0')],
+    autoBalanceIntervalDays: ['opt_auto_balance_interval_days', (v) => String(Math.round(parseNum(v, DEFAULT_CONFIG.autoBalanceIntervalDays, 3, 60)))],
     maxChargePowerW: ['opt_max_charge_w', (v) => String(Math.round(parseNum(v, DEFAULT_CONFIG.maxChargePowerW, 500, 15000)))],
     maxDischargePowerW: ['opt_max_discharge_w', (v) => String(Math.round(parseNum(v, DEFAULT_CONFIG.maxDischargePowerW, 500, 15000)))],
     maxFeedInPowerW: ['opt_max_feed_in_w', (v) => String(Math.round(parseNum(v, DEFAULT_CONFIG.maxFeedInPowerW, 0, 15000)))],

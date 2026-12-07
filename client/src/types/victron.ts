@@ -138,6 +138,8 @@ export interface VictronOptimizerConfig {
   preferNightCharging: boolean;
   minSocPct: number;
   targetChargeSocPct: number;
+  autoBalanceEnabled?: boolean;
+  autoBalanceIntervalDays?: number;
   maxChargePowerW: number;
   maxDischargePowerW: number;
   maxFeedInPowerW: number;
@@ -230,6 +232,14 @@ export interface VictronOptimizerPlan {
     action: VictronOptimizerAction | null;
     until: number;
     remainingMin: number;
+  };
+  autoBalance?: {
+    enabled: boolean;
+    intervalDays: number;
+    lastFullChargeTs: number | null;
+    daysSinceFull: number | null;
+    due: boolean;
+    nextDueAt: number;
   };
   execution: {
     state: 'INIT' | 'ACTIVE' | 'LOCKED_READ_ONLY' | 'OFFLINE' | 'DISABLED' | 'ERROR';
