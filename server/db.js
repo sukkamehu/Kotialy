@@ -604,9 +604,9 @@ function sanitizeSensorValue(topic, value) {
     return { isNumeric: true, value: val };
   }
 
-  // 4. Power (W or kW)
+  // 4. Power (W or kW) — allow high-power battery discharge & 3-phase grid export (e.g. MultiPlus -4.5 kW, 3x35A)
   if (lower.includes('power') || lower.includes('teho')) {
-    if (val < -3000 || val > 50000) return null;
+    if (val < -25000 || val > 50000) return null;
     return { isNumeric: true, value: val };
   }
 
@@ -616,9 +616,10 @@ function sanitizeSensorValue(topic, value) {
     return { isNumeric: true, value: Math.round(val * 10) / 10 };
   }
 
-  // 6. Current (A)
+  // 6. Current (A) — allow negative discharge/export currents & high DC currents on 48V Victron battery bank
   if (lower.includes('current') || lower.includes('virta')) {
-    if (val < 0 || val > 100) return null;
+    const maxAbsA = lower.startsWith('victron/') ? 500 : 100;
+    if (val < -maxAbsA || val > maxAbsA) return null;
     return { isNumeric: true, value: Math.round(val * 1000) / 1000 };
   }
 

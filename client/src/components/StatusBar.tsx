@@ -23,7 +23,7 @@ interface StatusBarProps {
   onOpenNotifications?: () => void;
   onOpenTrends?: () => void;
   onOpenApc?: () => void;
-  onOpenVictron?: () => void;
+  onOpenVictron?: (currentSoc?: number | null) => void;
 }
 
 function timeAgo(ts: number | null, now: number): string {
@@ -216,13 +216,13 @@ export function StatusBar({
         {victron?.connected && victron.battery.soc !== null && (
           <div
             className={`badge ${onOpenVictron ? 'status-badge-clickable' : ''}`}
-            onClick={onOpenVictron}
+            onClick={() => onOpenVictron?.(victron.battery.soc)}
             role={onOpenVictron ? 'button' : undefined}
             tabIndex={onOpenVictron ? 0 : undefined}
             onKeyDown={(e) => {
               if (onOpenVictron && (e.key === 'Enter' || e.key === ' ')) {
                 e.preventDefault();
-                onOpenVictron();
+                onOpenVictron(victron.battery.soc);
               }
             }}
             style={{
@@ -248,7 +248,7 @@ export function StatusBar({
               fontWeight: 700,
               padding: '4px 9px',
             }}
-            title={`Victron Akusto: ${victron.battery.soc.toFixed(1)}% (${victron.battery.remainingKwh ?? '—'}/${victron.battery.estimatedCapacityKwh ?? '—'} kWh)\nAkkuteho: ${victron.battery.power != null ? `${victron.battery.power > 0 ? '+' : ''}${victron.battery.power} W` : '—'}\nInvertteri: ${victron.inverter.productName || 'Victron'} (${victron.inverter.stateLabel})\n\n👉 Klikkaa avataksesi Victron-akustonäkymä`}
+            title={`Victron Akusto: ${victron.battery.soc.toFixed(1)}% (${victron.battery.remainingKwh ?? '—'}/${victron.battery.estimatedCapacityKwh ?? '—'} kWh)\nAkkuteho: ${victron.battery.power != null ? `${victron.battery.power > 0 ? '+' : ''}${victron.battery.power} W` : '—'}\nInvertteri: ${victron.inverter.productName || 'Victron'} (${victron.inverter.stateLabel})\n\n👉 Klikkaa avataksesi akun varaustason (SoC) trendi`}
           >
             <span>🔋</span>
             <span>{victron.battery.soc.toFixed(0)}%</span>

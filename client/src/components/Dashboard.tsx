@@ -239,7 +239,15 @@ export function Dashboard({
         onNavigateHome={() => handleTabChange('hub')}
         onOpenTrends={() => handleTabChange('trends')}
         onOpenApc={() => handleTabChange('apc')}
-        onOpenVictron={() => handleTabChange('technical', { technicalSubTab: 'victron' })}
+        onOpenVictron={(currentSoc) =>
+          setTrendTarget({
+            topic: 'victron/battery/soc',
+            label: 'Akun varaustaso (SoC)',
+            unit: '%',
+            color: '#4ade80',
+            currentValue: currentSoc ?? null,
+          })
+        }
       />
 
       <PullToRefresh onRefresh={refresh || (() => window.location.reload())}>

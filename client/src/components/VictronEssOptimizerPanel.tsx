@@ -826,7 +826,7 @@ export const VictronEssOptimizerPanel: React.FC<VictronEssOptimizerPanelProps> =
           </div>
 
           <div className="metric-box">
-            <span className="metric-label">💶 Arvioitu nettohyöty ({plan?.horizonHours ?? 0} h)</span>
+            <span className="metric-label">💶 Ennuste (seuraavat {plan?.horizonHours ?? 0} h)</span>
             <span
               className="metric-value"
               style={{ fontSize: 22, color: sum.estimatedNetSavingsEur >= 0 ? '#4ade80' : '#f87171' }}
@@ -836,7 +836,7 @@ export const VictronEssOptimizerPanel: React.FC<VictronEssOptimizerPanelProps> =
               <span className="metric-unit">€</span>
             </span>
             <span style={{ fontSize: 11.5, color: 'var(--text-muted)', fontVariantNumeric: 'tabular-nums' }}>
-              Myyntitulot: {sum.estimatedFeedInRevenueEur.toFixed(2)} € · Akku {hw?.capacityKwh ?? 32.2} kWh
+              Tulevan suunnitelman arvio · Myynti {sum.estimatedFeedInRevenueEur.toFixed(2)} €
             </span>
           </div>
 
