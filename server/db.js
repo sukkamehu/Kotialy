@@ -222,6 +222,11 @@ db.exec(`
     value TEXT NOT NULL
   );
 
+  CREATE TABLE IF NOT EXISTS roborock_settings (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+  );
+
   CREATE TABLE IF NOT EXISTS sauna_sessions (
     id               INTEGER PRIMARY KEY AUTOINCREMENT,
     start_time       INTEGER NOT NULL,
@@ -2334,6 +2339,23 @@ function getVictronAllTimeProfit() {
   );
 }
 
+function getRoborockSettings() {
+  const rows = db.prepare('SELECT key, value FROM roborock_settings').all();
+  const map = {};
+  for (const r of rows) {
+    map[r.key] = r.value;
+  }
+  return map;
+}
+
+function updateRoborockSetting(key, value) {
+  db.prepare(`
+    INSERT INTO roborock_settings (key, value)
+    VALUES (?, ?)
+    ON CONFLICT(key) DO UPDATE SET value = excluded.value
+  `).run(key, String(value));
+}
+
 module.exports = {
   db,
   sanitizeSensorValue,
@@ -2387,6 +2409,8 @@ module.exports = {
   getNotificationHistory,
   getOutdoorLightsSettings,
   updateOutdoorLightsSetting,
+  getRoborockSettings,
+  updateRoborockSetting,
   calculateSaunaEnergyAndCost,
   insertSaunaSession,
   updateSaunaSession,

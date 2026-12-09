@@ -78,6 +78,8 @@ services:
       VICTRON_PASSWORD: ${VICTRON_PASSWORD:-082578}
       VICTRON_PORTAL_ID: ${VICTRON_PORTAL_ID:-c0619abd18b1}
       VICTRON_CONTROL_ENABLED: ${VICTRON_CONTROL_ENABLED:-false}
+      ROBOROCK_BRIDGE_URL: ${ROBOROCK_BRIDGE_URL:-http://roborock:3002}
+      ROBOROCK_LOCAL_IP: ${ROBOROCK_LOCAL_IP:-192.168.68.81}
       CLOUDFLARE_ACCOUNT_ID: ${CLOUDFLARE_ACCOUNT_ID:-}
       R2_ACCOUNT_ID: ${R2_ACCOUNT_ID:-}
       R2_ENDPOINT: ${R2_ENDPOINT:-}
@@ -200,9 +202,22 @@ services:
       mqtt:
         condition: service_healthy
 
+  roborock:
+    build: ./roborock-bridge
+    container_name: kotialy-roborock
+    restart: unless-stopped
+    environment:
+      TZ: Europe/Helsinki
+      PORT: 3002
+      ROBOROCK_DATA_DIR: /data
+      ROBOROCK_LOCAL_IP: ${ROBOROCK_LOCAL_IP:-192.168.68.81}
+    volumes:
+      - roborock-data:/data
+
 volumes:
   mqtt-data:
   server-data:
+  roborock-data:
   openvpn-data:
     external: true
   zigbee2mqtt-data:

@@ -13,6 +13,7 @@ const victronClient = require('./victron-client');
 const victronVrmClient = require('./victron-vrm-client');
 const victronEssOptimizer = require('./victron-ess-optimizer');
 const victronProfitCalculator = require('./victron-profit-calculator');
+const roborockService = require('./roborock-service');
 const nordpoolClient = require('./nordpool-client');
 const weatherClient = require('./weather-client');
 const costCalculator = require('./cost-calculator');
@@ -119,6 +120,7 @@ wss.on('connection', (ws, req) => {
         outdoorLights: outdoorLightsDriver.getStatus(),
         mitsubishi: mitsubishiDriver.getStatus(),
         victron: victronClient.getStatus(),
+        roborock: roborockService.getStatus(),
         ts: Date.now(),
       })
     );
@@ -202,6 +204,9 @@ herrforsClient.startScheduler();
 
 // ─── Tuya & SmartLife Service ───────────────────────────────────────────────
 tuyaService.init(wsBroadcast);
+
+// ─── Roborock Vacuum Bridge Service ─────────────────────────────────────────
+roborockService.init(wsBroadcast);
 
 // ─── Tapo Smart Plugs Service ───────────────────────────────────────────────
 tapoService.setWsBroadcast(wsBroadcast);

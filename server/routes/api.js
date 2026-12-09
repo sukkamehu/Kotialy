@@ -2204,6 +2204,7 @@ const victronClient = require('../victron-client');
 const victronVrmClient = require('../victron-vrm-client');
 const victronEssOptimizer = require('../victron-ess-optimizer');
 const victronProfitCalculator = require('../victron-profit-calculator');
+const roborockService = require('../roborock-service');
 
 /**
  * GET /api/victron/status
@@ -2387,6 +2388,90 @@ router.post('/victron/vrm/sync', requireAdmin, async (req, res) => {
       // ignore
     }
     res.json({ ok: true, vrm });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+/**
+ * GET /api/roborock
+ * Returns Roborock Saros 20 Sonic live status, rooms, consumables, and automation config.
+ */
+router.get('/roborock', (req, res) => {
+  try {
+    res.json(roborockService.getStatus());
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+/**
+ * POST /api/roborock/auth/request-code
+ * Request 6-digit email verification code from Roborock cloud.
+ */
+router.post('/roborock/auth/request-code', requireAdmin, express.json(), async (req, res) => {
+  try {
+    const email = (req.body?.email || '').trim();
+    if (!email) return res.status(400).json({ error: 'Sähköpostiosoite vaaditaan' });
+    const result = await roborockService.requestCode(email);
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+/**
+ * POST /api/roborock/auth/verify-code
+ * Verify 6-digit code, store session securely on roborock-bridge, and connect device.
+ */
+router.post('/roborock/auth/verify-code', requireAdmin, express.json(), async (req, res) => {
+  try {
+    const email = (req.body?.email || '').trim();
+    const code = String(req.body?.code || '').trim();
+    if (!email || !code) return res.status(400).json({ error: 'Sähköposti ja 6-numeroinen koodi vaaditaan' });
+    const roborock = await roborockService.verifyCode(email, code);
+    res.json({ ok: true, roborock });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+/**
+ * POST /api/roborock/auth/logout
+ * Clear stored Roborock session.
+ */
+router.post('/roborock/auth/logout', requireAdmin, async (req, res) => {
+  try {
+    const roborock = await roborockService.logout();
+    res.json({ ok: true, roborock });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+/**
+ * POST /api/roborock/command
+ * Send vacuum/dock control command (start, pause, stop, home, find, segment_clean, empty_dustbin, wash_mop, set_fan_power, set_water_box, refresh).
+ */
+router.post('/roborock/command', requireAdmin, express.json(), async (req, res) => {
+  try {
+    const { command, params } = req.body || {};
+    if (!command) return res.status(400).json({ error: 'command vaaditaan' });
+    const roborock = await roborockService.sendCommand(command, params);
+    res.json({ ok: true, roborock });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+/**
+ * POST /api/roborock/automation
+ * Update Kotiäly Roborock automation rules (schedule, rooms, sauna guard, quiet hours, spot price limit, alerts).
+ */
+router.post('/roborock/automation', requireAdmin, express.json(), (req, res) => {
+  try {
+    const roborock = roborockService.updateAutomationSettings(req.body || {});
+    res.json({ ok: true, roborock });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
