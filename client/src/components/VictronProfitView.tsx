@@ -67,7 +67,7 @@ export const VictronProfitView: React.FC<VictronProfitViewProps> = ({ readOnly =
       date: d.date,
       selfConsumeEur: Number(d.self_consume_savings_eur.toFixed(2)),
       feedInEur: Number(d.feed_in_revenue_eur.toFixed(2)),
-      chargeCostNegEur: Number((-d.charge_cost_eur).toFixed(2)),
+      cogsNegEur: Number((-(d.realized_cogs_eur ?? d.charge_cost_eur)).toFixed(2)),
       netEur: Number((showAfterWear ? d.net_profit_after_wear_eur : d.net_profit_eur).toFixed(2)),
       raw: d,
     }));
@@ -233,10 +233,10 @@ export const VictronProfitView: React.FC<VictronProfitViewProps> = ({ readOnly =
       >
         <div>
           <div style={{ fontWeight: 700, fontSize: 15, color: 'var(--text-primary)' }}>
-            💶 Akuston Säästö- & Tuottolaskuri (15 min tarkkuus)
+            💶 Akuston Realisoitunut Säästö- & Tuottolaskuri (15 min tarkkuus)
           </div>
           <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
-            Toteutunut kirjanpito mitatusta Victron-datasta + Nord Pool FI 15 min hinnoista + yö/päiväsiirrosta
+            Eksakti varastokirjanpito: maksettu lataushinta (sis. ALV 25,5 % + siirto + häviö) vähennetään vasta kun energia puretaan
           </div>
         </div>
 
@@ -247,7 +247,7 @@ export const VictronProfitView: React.FC<VictronProfitViewProps> = ({ readOnly =
             onClick={() => setShowAfterWear((v) => !v)}
             title="Vähennä laskennallinen akun kulumisvara (snt/kWh) nettotuotosta"
           >
-            {showAfterWear ? '📉 Kulumisvara vähennetty' : '📊 Kassavirta- & SoC-oikaistu'}
+            {showAfterWear ? '📉 Kulumisvara vähennetty' : '📊 Realisoitunut (Lataus → Purku)'}
           </button>
           {!readOnly && (
             <button
@@ -336,6 +336,61 @@ export const VictronProfitView: React.FC<VictronProfitViewProps> = ({ readOnly =
         </div>
       </div>
 
+      {/* Live Battery Energy Inventory Cost Basis Strip */}
+      {profit?.inventory && (
+        <div
+          className="card"
+          style={{
+            padding: '12px 16px',
+            borderColor: 'rgba(56,189,248,0.28)',
+            background: 'linear-gradient(135deg, rgba(56,189,248,0.08) 0%, rgba(15,23,42,0.85) 100%)',
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            flexWrap: 'wrap',
+            gap: 12,
+            fontSize: 12.5,
+            fontVariantNumeric: 'tabular-nums',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+            <span style={{ fontSize: 16 }}>🔋</span>
+            <strong style={{ color: 'var(--text-primary)' }}>Akun sähkövarasto nyt:</strong>
+            <span>
+              <strong style={{ color: '#38bdf8' }}>{profit.inventory.storedKwh.toFixed(1)} kWh</strong>{' '}
+              <span style={{ color: 'var(--text-muted)' }}>
+                (maksettu arvo <strong style={{ color: 'var(--text-primary)' }}>{profit.inventory.storedCostEur.toFixed(2)} €</strong>)
+              </span>
+            </span>
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: 16, flexWrap: 'wrap' }}>
+            <span>
+              Varaston keskihinta:{' '}
+              <strong style={{ color: '#facc15' }}>
+                {profit.inventory.avgDcCostCentsKwh != null
+                  ? `${profit.inventory.avgDcCostCentsKwh.toFixed(2)} snt/kWh`
+                  : '—'}
+              </strong>
+            </span>
+            <span>
+              Purun omakustanneraja (AC):{' '}
+              <strong style={{ color: '#4ade80' }}>
+                {profit.inventory.effectiveAcOutCostCentsKwh != null
+                  ? `${profit.inventory.effectiveAcOutCostCentsKwh.toFixed(2)} snt/kWh`
+                  : '—'}
+              </strong>
+            </span>
+            {profit.inventory.measuredRoundTripEffPct != null && (
+              <span>
+                Mitattu hyötysuhde:{' '}
+                <strong style={{ color: '#c084fc' }}>{profit.inventory.measuredRoundTripEffPct.toFixed(1)} %</strong>
+              </span>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Row 2: Realized Daily Ledger Chart / Table */}
       <div className="card">
         <div className="card-header" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
@@ -409,8 +464,8 @@ export const VictronProfitView: React.FC<VictronProfitViewProps> = ({ readOnly =
                   <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap' }}>
                     <span>Oma käyttö: <strong style={{ color: '#fb923c' }}>+{activeDayRow.self_consume_savings_eur.toFixed(2)} €</strong> ({activeDayRow.self_consume_kwh.toFixed(1)} kWh)</span>
                     <span>Myynti: <strong style={{ color: '#c084fc' }}>+{activeDayRow.feed_in_revenue_eur.toFixed(2)} €</strong> ({activeDayRow.feed_in_kwh.toFixed(1)} kWh)</span>
-                    <span>Lataus: <strong style={{ color: '#f87171' }}>-{activeDayRow.charge_cost_eur.toFixed(2)} €</strong> ({activeDayRow.charge_ac_kwh.toFixed(1)} kWh)</span>
-                    <span>Netto: <strong style={{ color: '#4ade80' }}>{fmtEur(pickNet(activeDayRow), true)}</strong></span>
+                    <span>Puretun lataushinta: <strong style={{ color: '#f87171' }}>-{(activeDayRow.realized_cogs_eur ?? activeDayRow.charge_cost_eur).toFixed(2)} €</strong></span>
+                    <span>Realisoitunut netto: <strong style={{ color: '#4ade80' }}>{fmtEur(pickNet(activeDayRow), true)}</strong></span>
                   </div>
                 </div>
               )}
@@ -438,7 +493,7 @@ export const VictronProfitView: React.FC<VictronProfitViewProps> = ({ readOnly =
                     <ReferenceLine y={0} stroke="rgba(255,255,255,0.2)" />
                     <Bar dataKey="selfConsumeEur" stackId="pos" fill="#fb923c" maxBarSize={26} radius={[3, 3, 0, 0]} isAnimationActive={false} />
                     <Bar dataKey="feedInEur" stackId="pos" fill="#c084fc" maxBarSize={26} radius={[3, 3, 0, 0]} isAnimationActive={false} />
-                    <Bar dataKey="chargeCostNegEur" fill="#ef4444" fillOpacity={0.75} maxBarSize={26} radius={[0, 0, 3, 3]} isAnimationActive={false} />
+                    <Bar dataKey="cogsNegEur" fill="#ef4444" fillOpacity={0.75} maxBarSize={26} radius={[0, 0, 3, 3]} isAnimationActive={false} />
                     <Line type="monotone" dataKey="netEur" stroke="#4ade80" strokeWidth={2.5} dot={{ r: 3, fill: '#4ade80' }} isAnimationActive={false} />
                   </ComposedChart>
                 </ResponsiveContainer>
@@ -447,8 +502,8 @@ export const VictronProfitView: React.FC<VictronProfitViewProps> = ({ readOnly =
               <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', fontSize: 11.5, color: 'var(--text-muted)' }}>
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}><span style={{ width: 10, height: 10, borderRadius: 2, background: '#fb923c' }} /> Oman käytön säästö</span>
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}><span style={{ width: 10, height: 10, borderRadius: 2, background: '#c084fc' }} /> Verkkoon myynti</span>
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}><span style={{ width: 10, height: 10, borderRadius: 2, background: '#ef4444' }} /> Latauskulu</span>
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, color: '#4ade80' }}><span style={{ width: 14, height: 2.5, background: '#4ade80' }} /> Nettotuotto (€)</span>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}><span style={{ width: 10, height: 10, borderRadius: 2, background: '#ef4444' }} /> Puretun sähkön lataushinta (COGS)</span>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, color: '#4ade80' }}><span style={{ width: 14, height: 2.5, background: '#4ade80' }} /> Realisoitunut nettohyöty (€)</span>
               </div>
             </>
           ) : ledgerMode === 'daily' ? (
@@ -457,20 +512,20 @@ export const VictronProfitView: React.FC<VictronProfitViewProps> = ({ readOnly =
                 <thead>
                   <tr style={{ background: 'rgba(255,255,255,0.05)', position: 'sticky', top: 0 }}>
                     <th style={{ padding: '8px 10px', textAlign: 'left', color: 'var(--text-muted)' }}>Päivä</th>
-                    <th style={{ padding: '8px 10px', textAlign: 'right', color: 'var(--text-muted)' }}>Lataus</th>
+                    <th style={{ padding: '8px 10px', textAlign: 'right', color: 'var(--text-muted)' }}>Ostettu varastoon</th>
                     <th style={{ padding: '8px 10px', textAlign: 'right', color: 'var(--text-muted)' }}>Oma käyttö</th>
                     <th style={{ padding: '8px 10px', textAlign: 'right', color: 'var(--text-muted)' }}>Myynti</th>
-                    <th style={{ padding: '8px 10px', textAlign: 'right', color: 'var(--text-muted)' }}>SoC-oikaisu</th>
+                    <th style={{ padding: '8px 10px', textAlign: 'right', color: 'var(--text-muted)' }}>Puretun lataushinta</th>
                     <th style={{ padding: '8px 10px', textAlign: 'right', color: 'var(--text-muted)' }}>Syklit</th>
-                    <th style={{ padding: '8px 10px', textAlign: 'right', color: 'var(--text-muted)' }}>Nettotuotto</th>
+                    <th style={{ padding: '8px 10px', textAlign: 'right', color: 'var(--text-muted)' }}>Realisoitunut netto</th>
                   </tr>
                 </thead>
                 <tbody>
                   {[...dailyRows].reverse().map((d) => (
                     <tr key={d.date} style={{ borderBottom: '1px solid rgba(255,255,255,0.05)' }}>
                       <td style={{ padding: '7px 10px', fontWeight: 600 }}>{d.date}</td>
-                      <td style={{ padding: '7px 10px', textAlign: 'right', color: '#f87171' }}>
-                        -{d.charge_cost_eur.toFixed(2)} € <span style={{ color: 'var(--text-muted)' }}>({d.charge_ac_kwh.toFixed(1)} kWh)</span>
+                      <td style={{ padding: '7px 10px', textAlign: 'right', color: 'var(--text-secondary)' }}>
+                        {d.charge_cost_eur.toFixed(2)} € <span style={{ color: 'var(--text-muted)' }}>({d.charge_ac_kwh.toFixed(1)} kWh)</span>
                       </td>
                       <td style={{ padding: '7px 10px', textAlign: 'right', color: '#fb923c' }}>
                         +{d.self_consume_savings_eur.toFixed(2)} € <span style={{ color: 'var(--text-muted)' }}>({d.self_consume_kwh.toFixed(1)} kWh)</span>
@@ -478,8 +533,8 @@ export const VictronProfitView: React.FC<VictronProfitViewProps> = ({ readOnly =
                       <td style={{ padding: '7px 10px', textAlign: 'right', color: '#c084fc' }}>
                         +{d.feed_in_revenue_eur.toFixed(2)} € <span style={{ color: 'var(--text-muted)' }}>({d.feed_in_kwh.toFixed(1)} kWh)</span>
                       </td>
-                      <td style={{ padding: '7px 10px', textAlign: 'right', color: 'var(--text-muted)' }}>
-                        {fmtEur(d.soc_delta_value_eur, true)}
+                      <td style={{ padding: '7px 10px', textAlign: 'right', color: '#f87171' }}>
+                        -{(d.realized_cogs_eur ?? d.charge_cost_eur).toFixed(2)} €
                       </td>
                       <td style={{ padding: '7px 10px', textAlign: 'right' }}>{d.cycles.toFixed(2)}</td>
                       <td style={{ padding: '7px 10px', textAlign: 'right', fontWeight: 700, color: pickNet(d) >= 0 ? '#4ade80' : '#f87171' }}>
@@ -497,11 +552,11 @@ export const VictronProfitView: React.FC<VictronProfitViewProps> = ({ readOnly =
                   <tr style={{ background: 'rgba(255,255,255,0.05)' }}>
                     <th style={{ padding: '8px 10px', textAlign: 'left', color: 'var(--text-muted)' }}>Kuukausi</th>
                     <th style={{ padding: '8px 10px', textAlign: 'right', color: 'var(--text-muted)' }}>Päiviä</th>
-                    <th style={{ padding: '8px 10px', textAlign: 'right', color: 'var(--text-muted)' }}>Latauskulu</th>
+                    <th style={{ padding: '8px 10px', textAlign: 'right', color: 'var(--text-muted)' }}>Puretun lataushinta</th>
                     <th style={{ padding: '8px 10px', textAlign: 'right', color: 'var(--text-muted)' }}>Oma säästö</th>
                     <th style={{ padding: '8px 10px', textAlign: 'right', color: 'var(--text-muted)' }}>Myyntituotto</th>
                     <th style={{ padding: '8px 10px', textAlign: 'right', color: 'var(--text-muted)' }}>Syklit</th>
-                    <th style={{ padding: '8px 10px', textAlign: 'right', color: 'var(--text-muted)' }}>Nettotuotto</th>
+                    <th style={{ padding: '8px 10px', textAlign: 'right', color: 'var(--text-muted)' }}>Realisoitunut netto</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -509,7 +564,7 @@ export const VictronProfitView: React.FC<VictronProfitViewProps> = ({ readOnly =
                     <tr key={m.month} style={{ borderBottom: '1px solid rgba(255,255,255,0.05)' }}>
                       <td style={{ padding: '7px 10px', fontWeight: 600 }}>{m.month}</td>
                       <td style={{ padding: '7px 10px', textAlign: 'right' }}>{m.days_count}</td>
-                      <td style={{ padding: '7px 10px', textAlign: 'right', color: '#f87171' }}>-{m.charge_cost_eur.toFixed(2)} €</td>
+                      <td style={{ padding: '7px 10px', textAlign: 'right', color: '#f87171' }}>-{(m.realized_cogs_eur ?? m.charge_cost_eur).toFixed(2)} €</td>
                       <td style={{ padding: '7px 10px', textAlign: 'right', color: '#fb923c' }}>+{m.self_consume_savings_eur.toFixed(2)} €</td>
                       <td style={{ padding: '7px 10px', textAlign: 'right', color: '#c084fc' }}>+{m.feed_in_revenue_eur.toFixed(2)} €</td>
                       <td style={{ padding: '7px 10px', textAlign: 'right' }}>{m.cycles.toFixed(1)}</td>

@@ -283,6 +283,20 @@ try {
 } catch {
   // column already exists
 }
+for (const colSql of [
+  'ALTER TABLE victron_daily_profit ADD COLUMN charge_dc_kwh REAL NOT NULL DEFAULT 0;',
+  'ALTER TABLE victron_daily_profit ADD COLUMN discharge_dc_kwh REAL NOT NULL DEFAULT 0;',
+  'ALTER TABLE victron_daily_profit ADD COLUMN realized_cogs_eur REAL NOT NULL DEFAULT 0;',
+  'ALTER TABLE victron_daily_profit ADD COLUMN inv_end_kwh REAL;',
+  'ALTER TABLE victron_daily_profit ADD COLUMN inv_end_cost_eur REAL;',
+  'ALTER TABLE victron_daily_profit ADD COLUMN inv_avg_cents_kwh REAL;',
+]) {
+  try {
+    db.exec(colSql);
+  } catch {
+    // column already exists
+  }
+}
 
 // ─── Prepared Statements ─────────────────────────────────────────────────────
 // node:sqlite uses ? placeholders and positional arguments
@@ -2172,24 +2186,31 @@ function updateVictronSetting(key, value) {
 
 const stmtUpsertVictronDailyProfit = db.prepare(`
   INSERT INTO victron_daily_profit (
-    date, charge_ac_kwh, self_consume_kwh, feed_in_kwh,
-    charge_cost_eur, self_consume_savings_eur, feed_in_revenue_eur,
+    date, charge_ac_kwh, charge_dc_kwh, discharge_dc_kwh, self_consume_kwh, feed_in_kwh,
+    charge_cost_eur, realized_cogs_eur, self_consume_savings_eur, feed_in_revenue_eur,
     soc_start_pct, soc_end_pct, soc_delta_value_eur, battery_wear_eur,
+    inv_end_kwh, inv_end_cost_eur, inv_avg_cents_kwh,
     cashflow_net_eur, net_profit_eur, net_profit_after_wear_eur,
     avg_charge_cents_kwh, avg_self_consume_cents_kwh, avg_feed_in_cents_kwh,
     cycles, samples_count, is_final, updated_at
-  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   ON CONFLICT(date) DO UPDATE SET
     charge_ac_kwh = excluded.charge_ac_kwh,
+    charge_dc_kwh = excluded.charge_dc_kwh,
+    discharge_dc_kwh = excluded.discharge_dc_kwh,
     self_consume_kwh = excluded.self_consume_kwh,
     feed_in_kwh = excluded.feed_in_kwh,
     charge_cost_eur = excluded.charge_cost_eur,
+    realized_cogs_eur = excluded.realized_cogs_eur,
     self_consume_savings_eur = excluded.self_consume_savings_eur,
     feed_in_revenue_eur = excluded.feed_in_revenue_eur,
     soc_start_pct = excluded.soc_start_pct,
     soc_end_pct = excluded.soc_end_pct,
     soc_delta_value_eur = excluded.soc_delta_value_eur,
     battery_wear_eur = excluded.battery_wear_eur,
+    inv_end_kwh = excluded.inv_end_kwh,
+    inv_end_cost_eur = excluded.inv_end_cost_eur,
+    inv_avg_cents_kwh = excluded.inv_avg_cents_kwh,
     cashflow_net_eur = excluded.cashflow_net_eur,
     net_profit_eur = excluded.net_profit_eur,
     net_profit_after_wear_eur = excluded.net_profit_after_wear_eur,
@@ -2206,15 +2227,21 @@ function upsertVictronDailyProfit(row) {
   stmtUpsertVictronDailyProfit.run(
     row.date,
     row.charge_ac_kwh ?? 0,
+    row.charge_dc_kwh ?? 0,
+    row.discharge_dc_kwh ?? 0,
     row.self_consume_kwh ?? 0,
     row.feed_in_kwh ?? 0,
     row.charge_cost_eur ?? 0,
+    row.realized_cogs_eur ?? 0,
     row.self_consume_savings_eur ?? 0,
     row.feed_in_revenue_eur ?? 0,
     row.soc_start_pct ?? null,
     row.soc_end_pct ?? null,
     row.soc_delta_value_eur ?? 0,
     row.battery_wear_eur ?? 0,
+    row.inv_end_kwh ?? null,
+    row.inv_end_cost_eur ?? null,
+    row.inv_avg_cents_kwh ?? null,
     row.cashflow_net_eur ?? 0,
     row.net_profit_eur ?? 0,
     row.net_profit_after_wear_eur ?? 0,
@@ -2232,6 +2259,14 @@ function getVictronDailyProfit(dateStr) {
   return db.prepare('SELECT * FROM victron_daily_profit WHERE date = ?').get(dateStr) || null;
 }
 
+function getVictronPreviousDailyProfit(dateStr) {
+  return (
+    db
+      .prepare('SELECT * FROM victron_daily_profit WHERE date < ? AND samples_count > 0 ORDER BY date DESC LIMIT 1')
+      .get(dateStr) || null
+  );
+}
+
 function getVictronDailyProfits(limit = 90) {
   return db
     .prepare('SELECT * FROM victron_daily_profit ORDER BY date DESC LIMIT ?')
@@ -2246,9 +2281,12 @@ function getVictronMonthlyProfits() {
         substr(date, 1, 7) AS month,
         COUNT(*) AS days_count,
         ROUND(SUM(charge_ac_kwh), 2) AS charge_ac_kwh,
+        ROUND(SUM(charge_dc_kwh), 2) AS charge_dc_kwh,
+        ROUND(SUM(discharge_dc_kwh), 2) AS discharge_dc_kwh,
         ROUND(SUM(self_consume_kwh), 2) AS self_consume_kwh,
         ROUND(SUM(feed_in_kwh), 2) AS feed_in_kwh,
         ROUND(SUM(charge_cost_eur), 2) AS charge_cost_eur,
+        ROUND(SUM(realized_cogs_eur), 2) AS realized_cogs_eur,
         ROUND(SUM(self_consume_savings_eur), 2) AS self_consume_savings_eur,
         ROUND(SUM(feed_in_revenue_eur), 2) AS feed_in_revenue_eur,
         ROUND(SUM(soc_delta_value_eur), 2) AS soc_delta_value_eur,
@@ -2275,9 +2313,12 @@ function getVictronAllTimeProfit() {
           MIN(date) AS first_date,
           MAX(date) AS last_date,
           ROUND(COALESCE(SUM(charge_ac_kwh), 0), 2) AS charge_ac_kwh,
+          ROUND(COALESCE(SUM(charge_dc_kwh), 0), 2) AS charge_dc_kwh,
+          ROUND(COALESCE(SUM(discharge_dc_kwh), 0), 2) AS discharge_dc_kwh,
           ROUND(COALESCE(SUM(self_consume_kwh), 0), 2) AS self_consume_kwh,
           ROUND(COALESCE(SUM(feed_in_kwh), 0), 2) AS feed_in_kwh,
           ROUND(COALESCE(SUM(charge_cost_eur), 0), 2) AS charge_cost_eur,
+          ROUND(COALESCE(SUM(realized_cogs_eur), 0), 2) AS realized_cogs_eur,
           ROUND(COALESCE(SUM(self_consume_savings_eur), 0), 2) AS self_consume_savings_eur,
           ROUND(COALESCE(SUM(feed_in_revenue_eur), 0), 2) AS feed_in_revenue_eur,
           ROUND(COALESCE(SUM(soc_delta_value_eur), 0), 2) AS soc_delta_value_eur,
@@ -2324,6 +2365,7 @@ module.exports = {
   updateVictronSetting,
   upsertVictronDailyProfit,
   getVictronDailyProfit,
+  getVictronPreviousDailyProfit,
   getVictronDailyProfits,
   getVictronMonthlyProfits,
   getVictronAllTimeProfit,

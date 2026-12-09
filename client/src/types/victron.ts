@@ -271,15 +271,21 @@ export interface VictronOptimizerPlan {
 export interface VictronDailyProfitRow {
   date: string;
   charge_ac_kwh: number;
+  charge_dc_kwh?: number;
+  discharge_dc_kwh?: number;
   self_consume_kwh: number;
   feed_in_kwh: number;
   charge_cost_eur: number;
+  realized_cogs_eur?: number;
   self_consume_savings_eur: number;
   feed_in_revenue_eur: number;
   soc_start_pct: number | null;
   soc_end_pct: number | null;
   soc_delta_value_eur: number;
   battery_wear_eur: number;
+  inv_end_kwh?: number | null;
+  inv_end_cost_eur?: number | null;
+  inv_avg_cents_kwh?: number | null;
   cashflow_net_eur: number;
   net_profit_eur: number;
   net_profit_after_wear_eur: number;
@@ -298,9 +304,12 @@ export interface VictronProfitAggregate {
   first_date?: string | null;
   last_date?: string | null;
   charge_ac_kwh: number;
+  charge_dc_kwh?: number;
+  discharge_dc_kwh?: number;
   self_consume_kwh: number;
   feed_in_kwh: number;
   charge_cost_eur: number;
+  realized_cogs_eur?: number;
   self_consume_savings_eur: number;
   feed_in_revenue_eur: number;
   soc_delta_value_eur: number;
@@ -315,6 +324,7 @@ export interface VictronProfitAggregate {
 }
 
 export interface VictronProfitSummary {
+  accountingMethod?: string;
   today: VictronDailyProfitRow;
   yesterday: VictronDailyProfitRow | null;
   last7Days: VictronProfitAggregate;
@@ -322,6 +332,15 @@ export interface VictronProfitSummary {
   allTime: VictronProfitAggregate;
   daily: VictronDailyProfitRow[];
   months: VictronProfitAggregate[];
+  inventory?: {
+    storedKwh: number;
+    storedCostEur: number;
+    avgDcCostCentsKwh: number | null;
+    effectiveAcOutCostCentsKwh: number | null;
+    measuredChargeEffPct: number | null;
+    measuredDischargeEffPct: number | null;
+    measuredRoundTripEffPct: number | null;
+  };
   investment: {
     investmentEur: number;
     recoveredEur: number;
