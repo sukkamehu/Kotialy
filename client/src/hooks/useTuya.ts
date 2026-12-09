@@ -62,7 +62,7 @@ export function useTuya() {
     };
   }, [fetchStatus]);
 
-  const setSaunaPower = async (state: boolean, durationMinutes = 90) => {
+  const setSaunaPower = async (state: boolean, durationMinutes = 105) => {
     setActionLoading(true);
     setError(null);
     try {
@@ -88,7 +88,7 @@ export function useTuya() {
     }
   };
 
-  const scheduleSauna = async (delayMinutes: number, durationMinutes = 90) => {
+  const scheduleSauna = async (delayMinutes: number, durationMinutes = 105) => {
     setActionLoading(true);
     setError(null);
     try {

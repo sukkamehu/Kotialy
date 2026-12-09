@@ -30,7 +30,7 @@ interface SaunaCardProps {
 export function SaunaCard({ readOnly = false }: SaunaCardProps) {
   const { sauna, setSaunaPower, scheduleSauna, cancelScheduledSauna, actionLoading, error } = useTuya();
   const { settings: notifSettings, updateSettings: updateNotifSettings } = useNotifications();
-  const [selectedDuration, setSelectedDuration] = useState<number>(90);
+  const [selectedDuration, setSelectedDuration] = useState<number>(105);
   const [selectedDelay, setSelectedDelay] = useState<number>(0);
   const [showConfirmModal, setShowConfirmModal] = useState<boolean>(false);
   const [showHistory, setShowHistory] = useState<boolean>(false);
@@ -318,7 +318,9 @@ export function SaunaCard({ readOnly = false }: SaunaCardProps) {
     }
   };
 
-  const formattedDuration = (selectedDuration / 60).toString().replace('.', ',');
+  const formattedDuration = selectedDuration % 60 === 0
+    ? `${selectedDuration / 60} h`
+    : `${Math.floor(selectedDuration / 60)} h ${selectedDuration % 60} min`;
 
   return (
     <div
@@ -1343,7 +1345,7 @@ export function SaunaCard({ readOnly = false }: SaunaCardProps) {
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 6 }}>
                 {[
                   { min: 60, label: '1 h' },
-                  { min: 90, label: '1,5 h' },
+                  { min: 105, label: '1h 45m' },
                   { min: 120, label: '2 h' },
                   { min: 180, label: '3 h (Max)' },
                 ].map(({ min, label }) => (
@@ -1477,8 +1479,8 @@ export function SaunaCard({ readOnly = false }: SaunaCardProps) {
         title={selectedDelay > 0 ? 'Ajastetaanko sauna päälle?' : 'Kytketäänkö kiuas päälle?'}
         message={
           selectedDelay > 0
-            ? `Olet ajastamassa saunan käynnistymään klo ${plannedStartTime} (${selectedDelay} min kuluttua) ${formattedDuration} tunniksi (${selectedDuration} min). Kiuas sammuu automaattisesti viimeistään klo ${new Date(Date.now() + (selectedDelay + selectedDuration) * 60000).toLocaleTimeString('fi-FI', { hour: '2-digit', minute: '2-digit' })}.`
-            : `Olet kytkemässä saunan päälle heti ${formattedDuration} tunniksi (${selectedDuration} min). Kiuas sammuu automaattisesti viimeistään klo ${new Date(Date.now() + selectedDuration * 60000).toLocaleTimeString('fi-FI', { hour: '2-digit', minute: '2-digit' })}.`
+            ? `Olet ajastamassa saunan käynnistymään klo ${plannedStartTime} (${selectedDelay} min kuluttua) ajaksi ${formattedDuration} (${selectedDuration} min). Kiuas sammuu automaattisesti viimeistään klo ${new Date(Date.now() + (selectedDelay + selectedDuration) * 60000).toLocaleTimeString('fi-FI', { hour: '2-digit', minute: '2-digit' })}.`
+            : `Olet kytkemässä saunan päälle heti ajaksi ${formattedDuration} (${selectedDuration} min). Kiuas sammuu automaattisesti viimeistään klo ${new Date(Date.now() + selectedDuration * 60000).toLocaleTimeString('fi-FI', { hour: '2-digit', minute: '2-digit' })}.`
         }
         confirmLabel={
           selectedDelay > 0

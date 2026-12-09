@@ -25,6 +25,8 @@ class TuyaService {
     this.lastCommandState = null;
     this.lastGlowKey = null;
     this.lastGlowOn = false;
+    this.currentSaunaLightPreset = 'lammin';
+    this.saunaLightManualOverrideUntil = 0;
     this.cloudQuotaExhaustedUntil = 0;
     this.isPollingLocal = false;
     this.localPollTimer = null;
@@ -613,6 +615,11 @@ class TuyaService {
       });
     }
 
+    // Clear manual light override when starting a fresh sauna heating session
+    if (turnOn) {
+      this.saunaLightManualOverrideUntil = 0;
+    }
+
     // Trigger sauna glow update immediately
     this.updateSaunaGlow(this.saunaState.temperature, Boolean(turnOn));
 
@@ -630,8 +637,15 @@ class TuyaService {
       const mqttClient = require('../mqtt-client');
       if (mqttClient && mqttClient.isConnected()) {
         const isSwitchOn = this.saunaState.isOn ? '1' : '0';
+        const remainingMin = (this.saunaState.isOn && this.saunaState.autoOffAt)
+          ? Math.max(0, Math.ceil((this.saunaState.autoOffAt - Date.now()) / 60000))
+          : 0;
         mqttClient.publish('tuya/sauna/switch', isSwitchOn, { retain: true });
         mqttClient.publish('tuya/sauna/auto_off_at', this.saunaState.autoOffAt ? String(this.saunaState.autoOffAt) : '0', { retain: true });
+        mqttClient.publish('tuya/sauna/remaining_min', String(remainingMin), { retain: true });
+        if (this.currentSaunaLightPreset) {
+          mqttClient.publish('tuya/sauna/light_preset', String(this.currentSaunaLightPreset), { retain: true });
+        }
         if (this.saunaState.temperature != null) {
           mqttClient.publish('tuya/sauna/temperature', String(this.saunaState.temperature), { retain: true });
         }
@@ -1537,12 +1551,94 @@ class TuyaService {
   }
 
   /**
+   * Resolve Tuya device IDs for sauna ceiling lights (Kattovalo 2 & 3)
+   */
+  getSaunaLightIds() {
+    const isSaunaLight = (d) => {
+      const name = (d.name || '').toLowerCase();
+      return (
+        name.includes('kattovalo 2') ||
+        name.includes('kattovalo 3') ||
+        name.includes('kattovalo2') ||
+        name.includes('kattovalo3') ||
+        name.includes('saunavalo') ||
+        name.includes('sauna') ||
+        d.id === 'bf13f2d77b1ba3f1cfhv4h' ||
+        d.id === 'bf40483433d60b29d5xfe5'
+      );
+    };
+
+    const matched = this.devices.filter(d =>
+      (d.category === 'dj' || d.type === 'light' || d.id === 'bf13f2d77b1ba3f1cfhv4h' || d.id === 'bf40483433d60b29d5xfe5') &&
+      isSaunaLight(d)
+    );
+
+    if (matched.length > 0) {
+      return matched.map(d => d.id);
+    }
+    return ['bf13f2d77b1ba3f1cfhv4h', 'bf40483433d60b29d5xfe5'];
+  }
+
+  /**
+   * Apply one of the sauna lighting presets (used by ESP32 wall display & MQTT)
+   * Supported presets: kiuashehku | saunakulta | lammin | kirkas | off (or 'next' to cycle)
+   */
+  async setSaunaLightPreset(presetName) {
+    const PRESETS = {
+      kiuashehku: { power: true, mode: 'colour', colorHsv: { h: 20, s: 960, v: 500 } },
+      saunakulta: { power: true, mode: 'colour', colorHsv: { h: 38, s: 800, v: 900 } },
+      lammin: { power: true, mode: 'white', colorTemp: 1000, brightness: 700 },
+      kirkas: { power: true, mode: 'white', colorTemp: 0, brightness: 1000 },
+      off: { power: false },
+    };
+    const ORDER = ['kiuashehku', 'saunakulta', 'lammin', 'kirkas', 'off'];
+
+    let key = String(presetName || '').trim().toLowerCase();
+    if (key === 'next' || key === 'cycle') {
+      const idx = ORDER.indexOf(this.currentSaunaLightPreset);
+      key = ORDER[(idx + 1) % ORDER.length];
+    } else if (key === 'hehku') {
+      key = 'kiuashehku';
+    } else if (key === 'kulta') {
+      key = 'saunakulta';
+    } else if (key === 'lämmin' || key === 'warm' || key === 'white') {
+      key = 'lammin';
+    } else if (key === 'bright' || key === 'siivous') {
+      key = 'kirkas';
+    } else if (key === 'pois' || key === '0') {
+      key = 'off';
+    }
+
+    const spec = PRESETS[key];
+    if (!spec) {
+      throw new Error(`Tuntematon saunavalojen tila: ${presetName}`);
+    }
+
+    const ids = this.getSaunaLightIds();
+    this.currentSaunaLightPreset = key;
+    // Pause automatic temperature-based Sauna Glow for 3 hours so manual choice sticks
+    this.saunaLightManualOverrideUntil = Date.now() + 3 * 3600 * 1000;
+
+    console.log(`[TUYA:SAUNA_LIGHTS] 💡 Valotila -> ${key} (${ids.join(', ')})`);
+
+    try {
+      const mqttClient = require('../mqtt-client');
+      if (mqttClient && mqttClient.isConnected()) {
+        mqttClient.publish('tuya/sauna/light_preset', key, { retain: true });
+      }
+    } catch { }
+
+    return this.setLightState(ids, spec);
+  }
+
+  /**
    * Synchronize sauna RGB lights (Kattovalo 2 & 3) with sauna heating progression (Sauna Glow / Kiuashehku)
    */
   async updateSaunaGlow(saunaTemp, isSaunaOn) {
     try {
       const settings = db.getNotificationSettings();
       if (settings.sauna_glow_enabled === 'false') return;
+      if (isSaunaOn && Date.now() < this.saunaLightManualOverrideUntil) return;
 
       // Specifically target sauna ceiling lights: Kattovalo 2 & 3
       const isSaunaLight = (d) => {

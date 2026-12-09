@@ -102,6 +102,7 @@ mqtt:
               call.set_rgb(0.8, 0.22, 0.0);
               call.perform();
             } else {
+              id(sauna_remaining_min) = 0;
               auto call = id(cyd_rgb_led).turn_off();
               call.perform();
             }
@@ -125,9 +126,32 @@ mqtt:
               call.set_rgb(0.8, 0.22, 0.0);
               call.perform();
             } else {
+              id(sauna_remaining_min) = 0;
               auto call = id(cyd_rgb_led).turn_off();
               call.perform();
             }
+    - topic: tuya/sauna/remaining_min
+      then:
+        - lambda: 'id(sauna_remaining_min) = (int)parse_number<float>(x).value_or((float)id(sauna_remaining_min));'
+    - topic: panasonic_heat_pump/tuya/sauna/remaining_min
+      then:
+        - lambda: 'id(sauna_remaining_min) = (int)parse_number<float>(x).value_or((float)id(sauna_remaining_min));'
+    - topic: tuya/sauna/light_preset
+      then:
+        - lambda: |-
+            if (x == "kiuashehku") id(light_preset_idx) = 0;
+            else if (x == "saunakulta") id(light_preset_idx) = 1;
+            else if (x == "lammin") id(light_preset_idx) = 2;
+            else if (x == "kirkas") id(light_preset_idx) = 3;
+            else if (x == "off") id(light_preset_idx) = 4;
+    - topic: panasonic_heat_pump/tuya/sauna/light_preset
+      then:
+        - lambda: |-
+            if (x == "kiuashehku") id(light_preset_idx) = 0;
+            else if (x == "saunakulta") id(light_preset_idx) = 1;
+            else if (x == "lammin") id(light_preset_idx) = 2;
+            else if (x == "kirkas") id(light_preset_idx) = 3;
+            else if (x == "off") id(light_preset_idx) = 4;
 
 # ─── Fonts ──────────────────────────────────────────────────────────────────
 font:
@@ -141,7 +165,7 @@ font:
     glyphs: '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZÅÄÖabcdefghijklmnopqrstuvwxyzåäö:., -_°/%+~!€()·'
   - file: "gfonts://Roboto"
     id: font_btn
-    size: 18
+    size: 16
     glyphs: '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZÅÄÖabcdefghijklmnopqrstuvwxyzåäö:., -_°/%+~!€()·'
   - file: "gfonts://Roboto"
     id: font_hero
@@ -281,6 +305,15 @@ globals:
     type: int
     restore_value: no
     initial_value: "0"
+  - id: sauna_remaining_min
+    type: int
+    restore_value: no
+    initial_value: "0"
+  # 0=Hehku, 1=Kulta, 2=Lämmin, 3=Kirkas, 4=Pois
+  - id: light_preset_idx
+    type: int
+    restore_value: no
+    initial_value: "2"
 
 # ─── 2-Stage Auto-Dimming & Sleep Timer ────────────────────────────────────
 interval:
@@ -354,18 +387,35 @@ touchscreen:
               return;
             }
 
-            if (now - id(last_touch_ts) < 500) return;
-            id(last_touch_ts) = now;
-
+            int tx = touch.x;
             int ty = touch.y;
-            // If user touched lower section (button area)
-            if (ty >= 140) {
-              if (!id(sauna_is_on)) {
-                id(mqtt_client).publish("cmnd/sauna/power", "ON");
-                id(sauna_is_on) = true;
+            ESP_LOGI("touch", "Tap x=%d y=%d", tx, ty);
+
+            // Bottom button row (y: 168..234, generous hit area ty >= 152)
+            if (ty >= 152) {
+              if (tx >= 218) {
+                // Right button: cycle sauna light color presets (snappy 350ms debounce)
+                if (now - id(last_touch_ts) < 350) return;
+                id(last_touch_ts) = now;
+
+                int next_idx = (id(light_preset_idx) + 1) % 5;
+                id(light_preset_idx) = next_idx;
+                const char* presets[5] = {"kiuashehku", "saunakulta", "lammin", "kirkas", "off"};
+                id(mqtt_client).publish("cmnd/sauna/light_preset", presets[next_idx]);
               } else {
-                id(mqtt_client).publish("cmnd/sauna/power", "OFF");
-                id(sauna_is_on) = false;
+                // Left button: toggle sauna heater (default 105 min = 1h 45m)
+                if (now - id(last_touch_ts) < 600) return;
+                id(last_touch_ts) = now;
+
+                if (!id(sauna_is_on)) {
+                  id(mqtt_client).publish("cmnd/sauna/power", "105");
+                  id(sauna_is_on) = true;
+                  id(sauna_remaining_min) = 105;
+                } else {
+                  id(mqtt_client).publish("cmnd/sauna/power", "OFF");
+                  id(sauna_is_on) = false;
+                  id(sauna_remaining_min) = 0;
+                }
               }
             }
 
@@ -419,9 +469,16 @@ display:
       // Humidity & Target status
       it.printf(16, 100, id(font_sm), id(col_text_muted), "Kosteus: %.0f %%", id(sauna_humidity));
 
+      int rem = id(sauna_remaining_min);
       if (is_on) {
         it.printf(16, 120, id(font_title), id(col_accent_orange), "LÄMMITETÄÄN");
-        it.printf(16, 138, id(font_sm), id(col_accent_amber), "Tavoite ~70°C");
+        if (rem >= 60) {
+          it.printf(16, 138, id(font_sm), id(col_accent_amber), "Aikaa: %dh %02dm", rem / 60, rem % 60);
+        } else if (rem > 0) {
+          it.printf(16, 138, id(font_sm), id(col_accent_amber), "Aikaa: %d min", rem);
+        } else {
+          it.printf(16, 138, id(font_sm), id(col_accent_amber), "Tavoite ~70°C");
+        }
       } else {
         it.printf(16, 120, id(font_title), id(col_text_muted), "VALMIUSTILASSA");
         it.printf(16, 138, id(font_sm), id(col_text_muted), "Kiuas vapaa");
@@ -455,17 +512,64 @@ display:
         it.printf(172, 138, id(font_sm), id(col_accent_red), "Huipputunti!");
       }
 
-      // ─── Bottom Banner: Big Touch Button (x: 8..312, y: 168..234) ────────
+      // ─── Bottom Row: Sauna Toggle (x: 8..214) + Light Mode (x: 222..312) ─
       if (!is_on) {
-        // Green Start Button
-        it.filled_rectangle(8, 168, 304, 66, id(col_accent_green));
-        it.rectangle(8, 168, 304, 66, Color(255, 255, 255));
-        it.printf(160, 175, id(font_btn), TextAlign::TOP_CENTER, "KÄYNNISTÄ SAUNA");
-        it.printf(160, 203, id(font_sm), TextAlign::TOP_CENTER, "Ajastus: 90 min");
+        // Green Start Button (206 x 66)
+        it.filled_rectangle(8, 168, 206, 66, id(col_accent_green));
+        it.rectangle(8, 168, 206, 66, Color(255, 255, 255));
+        it.printf(111, 178, id(font_btn), TextAlign::TOP_CENTER, "KÄYNNISTÄ SAUNA");
+        it.printf(111, 206, id(font_sm), TextAlign::TOP_CENTER, "Ajastus: 1h 45m");
       } else {
-        // Red Stop Button
-        it.filled_rectangle(8, 168, 304, 66, id(col_accent_red));
-        it.rectangle(8, 168, 304, 66, Color(255, 255, 255));
-        it.printf(160, 175, id(font_btn), TextAlign::TOP_CENTER, "SAMMUTA KIUAS");
-        it.printf(160, 203, id(font_sm), TextAlign::TOP_CENTER, "Lämmitys käynnissä");
+        // Red Stop Button (206 x 66) with live countdown
+        it.filled_rectangle(8, 168, 206, 66, id(col_accent_red));
+        it.rectangle(8, 168, 206, 66, Color(255, 255, 255));
+        it.printf(111, 178, id(font_btn), TextAlign::TOP_CENTER, "SAMMUTA KIUAS");
+        if (rem >= 60) {
+          it.printf(111, 206, id(font_sm), TextAlign::TOP_CENTER, "Jäljellä: %dh %02dm", rem / 60, rem % 60);
+        } else if (rem > 0) {
+          it.printf(111, 206, id(font_sm), TextAlign::TOP_CENTER, "Jäljellä: %d min", rem);
+        } else {
+          it.printf(111, 206, id(font_sm), TextAlign::TOP_CENTER, "Lämmitys käynnissä");
+        }
+      }
+
+      // Compact Light Color Preset Button (90 x 66, x: 222..312)
+      int lidx = id(light_preset_idx);
+      Color l_bg = id(col_card_bg);
+      Color l_border = id(col_card_border);
+      Color l_text = id(col_text_muted);
+      const char* l_label = "Pois";
+
+      if (lidx == 0) {
+        l_bg = Color(168, 62, 14);
+        l_border = id(col_accent_orange);
+        l_text = id(col_text_main);
+        l_label = "Hehku";
+      } else if (lidx == 1) {
+        l_bg = Color(154, 108, 12);
+        l_border = id(col_accent_amber);
+        l_text = id(col_text_main);
+        l_label = "Kulta";
+      } else if (lidx == 2) {
+        l_bg = Color(102, 92, 68);
+        l_border = Color(255, 240, 200);
+        l_text = id(col_text_main);
+        l_label = "Lämmin";
+      } else if (lidx == 3) {
+        l_bg = Color(56, 104, 158);
+        l_border = Color(205, 235, 255);
+        l_text = id(col_text_main);
+        l_label = "Kirkas";
+      }
+
+      it.filled_rectangle(222, 168, 90, 66, l_bg);
+      it.rectangle(222, 168, 90, 66, l_border);
+      it.printf(267, 174, id(font_sm), lidx == 4 ? id(col_text_muted) : Color(235, 240, 250), TextAlign::TOP_CENTER, "VALO");
+      it.printf(267, 192, id(font_title), l_text, TextAlign::TOP_CENTER, "%s", l_label);
+
+      // 4-dot mode indicator (0..3 lit modes, all dim when Pois)
+      for (int d = 0; d < 4; d++) {
+        int cx = 249 + d * 12;
+        Color dot_col = (d == lidx) ? Color(255, 255, 255) : Color(65, 75, 95);
+        it.filled_circle(cx, 222, 3, dot_col);
       }

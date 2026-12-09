@@ -234,11 +234,32 @@ function init(wsBroadcast, onConnect) {
       fullTopic === 'cmnd/sauna/switch'
     ) {
       const tuyaService = require('./devices/tuya-service');
-      const turnOn = rawValue.toUpperCase() === 'ON' || rawValue === '1' || rawValue.toUpperCase() === 'TRUE';
-      const duration = parseInt(rawValue) > 1 ? parseInt(rawValue) : 90;
+      const upper = rawValue.trim().toUpperCase();
+      const parsedMins = parseInt(rawValue, 10);
+      const turnOn =
+        upper === 'ON' ||
+        upper === '1' ||
+        upper === 'TRUE' ||
+        (!isNaN(parsedMins) && parsedMins > 1);
+      const duration = !isNaN(parsedMins) && parsedMins > 1 ? parsedMins : 105;
       console.log(`[MQTT] Received sauna command: power=${turnOn}, duration=${duration}m`);
       tuyaService.setSaunaPower(turnOn, duration).catch((err) => {
         console.error('[MQTT] Sauna power command error:', err.message);
+      });
+      return;
+    }
+
+    // Handle Sauna light preset commands from MQTT (e.g. ESP32 Sauna Display)
+    if (
+      topic === 'cmnd/sauna/light_preset' ||
+      topic === 'cmnd/sauna/lights' ||
+      fullTopic === 'cmnd/sauna/light_preset' ||
+      fullTopic === 'cmnd/sauna/lights'
+    ) {
+      const tuyaService = require('./devices/tuya-service');
+      console.log(`[MQTT] Received sauna light preset command: ${rawValue}`);
+      tuyaService.setSaunaLightPreset(rawValue).catch((err) => {
+        console.error('[MQTT] Sauna light preset command error:', err.message);
       });
       return;
     }

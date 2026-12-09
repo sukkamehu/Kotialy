@@ -241,7 +241,14 @@ function publishMqttLiveStates() {
   // 2. Sauna state
   const sauna = tuyaService.getSaunaStatus();
   if (sauna) {
+    const remainingMin = (sauna.isOn && sauna.autoOffAt)
+      ? Math.max(0, Math.ceil((sauna.autoOffAt - Date.now()) / 60000))
+      : 0;
     mqttClient.publish('tuya/sauna/switch', sauna.isOn ? '1' : '0', { retain: true });
+    mqttClient.publish('tuya/sauna/remaining_min', String(remainingMin), { retain: true });
+    if (tuyaService.currentSaunaLightPreset) {
+      mqttClient.publish('tuya/sauna/light_preset', String(tuyaService.currentSaunaLightPreset), { retain: true });
+    }
     if (sauna.temperature != null) {
       mqttClient.publish('tuya/sauna/temperature', String(sauna.temperature), { retain: true });
     }
