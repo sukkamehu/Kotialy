@@ -771,7 +771,25 @@ export const VictronEssOptimizerPanel: React.FC<VictronEssOptimizerPanelProps> =
             >
               <span style={{ color: 'var(--text-muted)' }}>MinSoC: <strong style={{ color: '#4ade80' }}>{dir.essPayload.minSocLimit}%</strong></span>
               <span style={{ color: 'var(--text-muted)' }}>Setpoint: <strong style={{ color: '#38bdf8' }}>{dir.essPayload.acPowerSetPoint} W</strong></span>
-              <span style={{ color: 'var(--text-muted)' }}>Syöttö: <strong style={{ color: dir.essPayload.preventFeedback === 0 ? '#c084fc' : 'var(--text-secondary)' }}>{dir.essPayload.preventFeedback === 0 ? `Max ${dir.essPayload.maxFeedInPower} W` : 'Estetty'}</strong></span>
+              <span style={{ color: 'var(--text-muted)' }}>
+                Syöttö:{' '}
+                <strong
+                  style={{
+                    color:
+                      dir.action === 'FEED_IN'
+                        ? '#c084fc'
+                        : dir.action === 'SELF_CONSUME'
+                        ? '#38bdf8'
+                        : 'var(--text-secondary)',
+                  }}
+                >
+                  {dir.action === 'FEED_IN'
+                    ? `Myynti ${dir.essPayload.maxFeedInPower} W`
+                    : dir.action === 'SELF_CONSUME'
+                    ? `Netotus (${dir.essPayload.maxFeedInPower} W)`
+                    : 'Ei syöttöä'}
+                </strong>
+              </span>
               <span style={{ color: 'var(--text-muted)' }}>MaxLataus: <strong style={{ color: 'var(--text-primary)' }}>{dir.essPayload.maxChargePower} W</strong></span>
               <span style={{ color: 'var(--text-muted)' }}>MaxPurku: <strong style={{ color: 'var(--text-primary)' }}>{dir.essPayload.maxDischargePower} W</strong></span>
               <span style={{ color: 'var(--text-muted)' }}>Nyt osto/myynti: <strong style={{ color: '#facc15' }}>{dir.buyPriceCents ?? '—'}/{dir.sellPriceCents ?? '—'} snt</strong></span>

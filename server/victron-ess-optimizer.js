@@ -227,25 +227,37 @@ function getEffectiveHardwareLimits(victronStatus, cfg) {
 
 /**
  * Build Venus OS register payload for a given optimizer action.
+ *
+ * IMPORTANT (3-phase Finnish net metering with 1-phase MultiPlus-II on L1):
+ *  - Always keep Hub4Mode=1 + BatteryLife/State=10 ("Optimized without BatteryLife") so Victron's
+ *    lead-acid BatteryLife algorithm never ratchets SocLimit up to 80% and blocks discharging.
+ *  - In SELF_CONSUME mode, keep PreventFeedback=0 and MaxFeedInPower=effectiveMaxFeedInW (e.g. 3680W)
+ *    with positive AcPowerSetPoint (+50W): this lets L1 push negative power to offset L2+L3 house
+ *    consumption while keeping the 3-phase grid meter sum at +50W (zero net export to the utility!).
  */
 function buildEssPayloadForAction(action, powerW, cfg, hw) {
   const minSoc = Math.round(cfg.minSocPct);
   const targetSoc = Math.round(cfg.targetChargeSocPct);
   const gridSp = Math.round(cfg.gridSetpointW);
+  const safeFeedInCapW = Math.round(hw.effectiveMaxFeedInW);
 
   switch (action) {
     case 'CHARGE':
       return {
+        hub4Mode: 1,
+        batteryLifeState: 10,
         minSocLimit: targetSoc,
         maxChargePower: Math.round(Math.min(powerW || hw.effectiveMaxChargeW, hw.effectiveMaxChargeW)),
         maxDischargePower: 0,
-        maxFeedInPower: 0,
-        preventFeedback: 1,
+        maxFeedInPower: safeFeedInCapW,
+        preventFeedback: 0,
         acPowerSetPoint: gridSp,
       };
     case 'FEED_IN': {
       const exportW = Math.round(Math.min(powerW || hw.effectiveMaxFeedInW, hw.effectiveMaxFeedInW));
       return {
+        hub4Mode: 1,
+        batteryLifeState: 10,
         minSocLimit: minSoc,
         maxChargePower: 0,
         maxDischargePower: Math.round(hw.effectiveMaxDischargeW),
@@ -256,21 +268,25 @@ function buildEssPayloadForAction(action, powerW, cfg, hw) {
     }
     case 'SELF_CONSUME':
       return {
+        hub4Mode: 1,
+        batteryLifeState: 10,
         minSocLimit: minSoc,
         maxChargePower: 0,
         maxDischargePower: Math.round(hw.effectiveMaxDischargeW),
-        maxFeedInPower: 0,
-        preventFeedback: 1,
+        maxFeedInPower: safeFeedInCapW,
+        preventFeedback: 0,
         acPowerSetPoint: gridSp,
       };
     case 'HOLD':
     default:
       return {
+        hub4Mode: 1,
+        batteryLifeState: 10,
         minSocLimit: minSoc,
         maxChargePower: 0,
         maxDischargePower: 0,
-        maxFeedInPower: 0,
-        preventFeedback: 1,
+        maxFeedInPower: safeFeedInCapW,
+        preventFeedback: 0,
         acPowerSetPoint: gridSp,
       };
   }

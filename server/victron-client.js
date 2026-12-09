@@ -521,13 +521,20 @@ function buildStatus() {
 
   // ── ESS Settings ──────────────────────────────────────────────
   const hub4Mode = getNum('settings', '0', 'Settings/CGwacs/Hub4Mode');
+  const batteryLifeState = getNum('settings', '0', 'Settings/CGwacs/BatteryLife/State');
+  let hub4ModeLabel = hub4Mode !== null ? (HUB4_MODE_LABELS[hub4Mode] || `Tila ${hub4Mode}`) : '—';
+  if (hub4Mode === 1 && batteryLifeState === 10) {
+    hub4ModeLabel = 'ESS Optimoitu (ilman BatteryLife)';
+  } else if (hub4Mode === 1 && batteryLifeState === 9) {
+    hub4ModeLabel = 'ESS Pidä akut täynnä';
+  }
   const ess = {
     hub4Mode,
-    hub4ModeLabel: hub4Mode !== null ? (HUB4_MODE_LABELS[hub4Mode] || `Tila ${hub4Mode}`) : '—',
+    hub4ModeLabel,
     acPowerSetPoint: round(getNum('settings', '0', 'Settings/CGwacs/AcPowerSetPoint'), 0),
     minSocLimit: round(getNum('settings', '0', 'Settings/CGwacs/BatteryLife/MinimumSocLimit'), 0),
     activeSocLimit: round(getNum('settings', '0', 'Settings/CGwacs/BatteryLife/SocLimit'), 0),
-    batteryLifeState: getNum('settings', '0', 'Settings/CGwacs/BatteryLife/State'),
+    batteryLifeState,
     maxChargePower: round(getNum('settings', '0', 'Settings/CGwacs/MaxChargePower'), 0),
     maxDischargePower: round(getNum('settings', '0', 'Settings/CGwacs/MaxDischargePower'), 0),
     maxFeedInPower: round(getNum('settings', '0', 'Settings/CGwacs/MaxFeedInPower'), 0),
@@ -772,6 +779,16 @@ function writeEssControl(params = {}, options = {}) {
     applied.push({ topic, value });
   };
 
+  if (params.hub4Mode !== undefined) {
+    const hm = parseInt(params.hub4Mode, 10);
+    if ([1, 2, 3].includes(hm)) pub('settings', '0', 'Settings/CGwacs/Hub4Mode', hm);
+  }
+  if (params.batteryLifeState !== undefined) {
+    const bls = parseInt(params.batteryLifeState, 10);
+    if (!isNaN(bls) && bls >= 0 && bls <= 12) {
+      pub('settings', '0', 'Settings/CGwacs/BatteryLife/State', bls);
+    }
+  }
   if (params.minSocLimit !== undefined) {
     const soc = Math.max(5, Math.min(100, Math.round(Number(params.minSocLimit))));
     if (!isNaN(soc)) pub('settings', '0', 'Settings/CGwacs/BatteryLife/MinimumSocLimit', soc);
