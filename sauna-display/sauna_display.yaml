@@ -2,6 +2,15 @@ esphome:
   name: sauna-display
   friendly_name: "Sauna Ohjauskeskus"
   comment: "CYD ESP32-2432S028R Kosketusnäyttö Saunalle"
+  on_boot:
+    priority: 200
+    then:
+      - lambda: |-
+          id(last_activity_ts) = millis();
+          id(screen_state) = 0;
+          auto bl = id(display_backlight).turn_on();
+          bl.set_brightness(0.80);
+          bl.perform();
 
 esp32:
   board: esp32dev
@@ -77,48 +86,46 @@ mqtt:
       then:
         - lambda: |-
             bool on = (x == "1" || x == "ON" || x == "true");
+            bool prev = id(sauna_is_on);
             id(sauna_is_on) = on;
+            if (on == prev) return;
+
+            id(last_activity_ts) = millis();
             if (on) {
-              id(screen_dimmed) = false;
+              id(screen_state) = 0;
               auto bl = id(display_backlight).turn_on();
-              bl.set_brightness(1.0);
+              bl.set_brightness(0.80);
+              bl.set_transition_length(300);
               bl.perform();
 
               auto call = id(cyd_rgb_led).turn_on();
-              call.set_rgb(1.0, 0.3, 0.0);
+              call.set_rgb(0.8, 0.22, 0.0);
               call.perform();
             } else {
-              id(last_activity_ts) = millis();
-              auto call = id(cyd_rgb_led).turn_on();
-              if (id(spot_price) < 6.0) {
-                call.set_rgb(0.0, 0.8, 0.2);
-              } else {
-                call.set_rgb(0.0, 0.2, 0.8);
-              }
+              auto call = id(cyd_rgb_led).turn_off();
               call.perform();
             }
     - topic: panasonic_heat_pump/tuya/sauna/switch
       then:
         - lambda: |-
             bool on = (x == "1" || x == "ON" || x == "true");
+            bool prev = id(sauna_is_on);
             id(sauna_is_on) = on;
+            if (on == prev) return;
+
+            id(last_activity_ts) = millis();
             if (on) {
-              id(screen_dimmed) = false;
+              id(screen_state) = 0;
               auto bl = id(display_backlight).turn_on();
-              bl.set_brightness(1.0);
+              bl.set_brightness(0.80);
+              bl.set_transition_length(300);
               bl.perform();
 
               auto call = id(cyd_rgb_led).turn_on();
-              call.set_rgb(1.0, 0.3, 0.0);
+              call.set_rgb(0.8, 0.22, 0.0);
               call.perform();
             } else {
-              id(last_activity_ts) = millis();
-              auto call = id(cyd_rgb_led).turn_on();
-              if (id(spot_price) < 6.0) {
-                call.set_rgb(0.0, 0.8, 0.2);
-              } else {
-                call.set_rgb(0.0, 0.2, 0.8);
-              }
+              auto call = id(cyd_rgb_led).turn_off();
               call.perform();
             }
 
@@ -233,7 +240,7 @@ light:
     red: led_red
     green: led_green
     blue: led_blue
-    restore_mode: ALWAYS_ON
+    restore_mode: ALWAYS_OFF
 
 # ─── Global State Variables ────────────────────────────────────────────────
 globals:
@@ -269,35 +276,48 @@ globals:
     type: uint32_t
     restore_value: no
     initial_value: "0"
-  - id: screen_dimmed
-    type: bool
+  # 0 = ACTIVE (80%), 1 = DIMMED (8%), 2 = OFF (0%)
+  - id: screen_state
+    type: int
     restore_value: no
-    initial_value: "false"
+    initial_value: "0"
 
-# ─── Auto-Dimming Inactivity Timer ─────────────────────────────────────────
+# ─── 2-Stage Auto-Dimming & Sleep Timer ────────────────────────────────────
 interval:
   - interval: 1s
     then:
       - lambda: |-
           uint32_t now = millis();
-          // Always keep screen ON (100% brightness) while sauna is ON
+          // Keep screen comfortably lit (80%) while sauna heater is ON
           if (id(sauna_is_on)) {
-            if (id(screen_dimmed)) {
-              id(screen_dimmed) = false;
+            if (id(screen_state) != 0) {
+              id(screen_state) = 0;
               auto call = id(display_backlight).turn_on();
-              call.set_brightness(1.0);
+              call.set_brightness(0.80);
+              call.set_transition_length(300);
               call.perform();
             }
             return;
           }
 
-          // When sauna is OFF: after 40 seconds of inactivity, smoothly dim the screen to 12%
-          if (!id(screen_dimmed) && (now - id(last_activity_ts) > 40000)) {
-            id(screen_dimmed) = true;
+          uint32_t idle_ms = now - id(last_activity_ts);
+
+          // Stage 1: after 30s of inactivity, dim smoothly to 8%
+          if (id(screen_state) == 0 && idle_ms > 30000) {
+            id(screen_state) = 1;
             auto call = id(display_backlight).turn_on();
-            call.set_brightness(0.12);
-            call.set_transition_length(1500);
+            call.set_brightness(0.08);
+            call.set_transition_length(1200);
             call.perform();
+          }
+
+          // Stage 2: after 2 min of inactivity, turn backlight completely OFF (0%) to preserve LED life
+          if (id(screen_state) == 1 && idle_ms > 120000) {
+            id(screen_state) = 2;
+            auto call = id(display_backlight).turn_off();
+            call.set_transition_length(1200);
+            call.perform();
+            id(cyd_rgb_led).turn_off().perform();
           }
 
 # ─── Touchscreen (XPT2046) ────────────────────────────────────────────────
@@ -323,11 +343,12 @@ touchscreen:
             uint32_t now = millis();
             id(last_activity_ts) = now;
 
-            // If screen was dimmed, first touch wakes up screen to 100% without triggering button
-            if (id(screen_dimmed)) {
-              id(screen_dimmed) = false;
+            // If screen was dimmed or OFF, first touch wakes it to 80% without triggering the sauna button
+            if (id(screen_state) != 0) {
+              id(screen_state) = 0;
+              id(last_touch_ts) = now;
               auto call = id(display_backlight).turn_on();
-              call.set_brightness(1.0);
+              call.set_brightness(0.80);
               call.set_transition_length(200);
               call.perform();
               return;
