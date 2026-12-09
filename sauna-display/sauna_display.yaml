@@ -368,7 +368,7 @@ touchscreen:
       y_max: 3860
     transform:
       swap_xy: true
-      mirror_x: true
+      mirror_x: false
       mirror_y: false
     on_touch:
       then:
@@ -389,7 +389,7 @@ touchscreen:
 
             int tx = touch.x;
             int ty = touch.y;
-            ESP_LOGI("touch", "Tap x=%d y=%d", tx, ty);
+            ESP_LOGI("touch", "Tap x=%d y=%d (raw %d,%d)", tx, ty, touch.x_raw, touch.y_raw);
 
             // Bottom button row (y: 168..234, generous hit area ty >= 152)
             if (ty >= 152) {
