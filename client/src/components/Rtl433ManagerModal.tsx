@@ -41,6 +41,7 @@ export function Rtl433ManagerModal({
     deleteDevice,
     restoreDevice,
     permanentDeleteDevice,
+    setDiscoveryLock,
   } = useRtl433();
 
   const [activeTab, setActiveTab] = useState<'active' | 'ignored' | 'all' | 'help'>('active');
@@ -144,7 +145,35 @@ export function Rtl433ManagerModal({
             </div>
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              onClick={() => setDiscoveryLock(!(status.lockDiscovery !== false))}
+              className="btn btn-secondary"
+              title={
+                status.lockDiscovery !== false
+                  ? 'Uusien tuntemattomien 433 MHz -anturien automaattinen lisäys on estetty (roskadatan suodatus). Klikkaa avataksesi lukituksen uuden anturin paritusta varten.'
+                  : 'Uudet 433 MHz -anturit lisätään automaattisesti. Klikkaa lukitaksesi listan vain nykyisiin antureihin.'
+              }
+              style={{
+                padding: '6px 12px',
+                fontSize: 12,
+                display: 'flex',
+                alignItems: 'center',
+                gap: 6,
+                background: status.lockDiscovery !== false ? 'rgba(34, 197, 94, 0.16)' : 'rgba(245, 158, 11, 0.16)',
+                border: status.lockDiscovery !== false ? '1px solid rgba(34, 197, 94, 0.4)' : '1px solid rgba(245, 158, 11, 0.4)',
+                color: status.lockDiscovery !== false ? '#86efac' : '#fde68a',
+                fontWeight: 600,
+              }}
+            >
+              <span>{status.lockDiscovery !== false ? '🔒' : '🔓'}</span>
+              <span>
+                {status.lockDiscovery !== false
+                  ? `Lukittu${status.blockedUnknownCount ? ` (${status.blockedUnknownCount} estetty)` : ''}`
+                  : 'Uudet sallittu'}
+              </span>
+            </button>
             <button
               type="button"
               onClick={refresh}

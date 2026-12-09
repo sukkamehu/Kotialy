@@ -40,6 +40,8 @@ export interface Rtl433Status {
   deviceCount: number;
   lastReceivedAt: number | null;
   baseTopic?: string;
+  lockDiscovery?: boolean;
+  blockedUnknownCount?: number;
 }
 
 export interface Rtl433DevicesResponse {

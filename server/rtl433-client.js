@@ -12,6 +12,7 @@ require('dotenv').config();
 
 const {
   updateState,
+  getState,
   maybeAppendHistory,
   getFullState,
   getAllRtl433Devices,
@@ -46,7 +47,10 @@ let client = null;
 let connected = false;
 let lastReceivedAt = null;
 let packetCount = 0;
+let blockedUnknownCount = 0;
+let lockDiscovery = true; // Default locked: only accept already-known active sensors unless unlocked in UI
 let wsBroadcastFn = null;
+const LOCK_STATE_TOPIC = 'rtl433/config/lock_discovery';
 
 // In-memory cache of discovered 433 MHz devices: { [deviceId]: deviceObj }
 const deviceRegistry = {};
@@ -83,7 +87,14 @@ function loadKnownDevicesFromDb() {
         packetCount: 0,
       };
     }
-    console.log(`[rtl_433] Loaded ${rows.length} known devices from database`);
+    const lockRow = getState(LOCK_STATE_TOPIC);
+    if (lockRow && lockRow.value !== undefined && lockRow.value !== null) {
+      lockDiscovery = lockRow.value !== 'false' && lockRow.value !== '0';
+    } else {
+      lockDiscovery = true;
+      updateState(LOCK_STATE_TOPIC, 'true');
+    }
+    console.log(`[rtl_433] Loaded ${rows.length} known devices from database (discovery locked: ${lockDiscovery})`);
   } catch (err) {
     console.warn('[rtl_433] Failed to load devices from DB:', err.message);
   }
@@ -188,6 +199,10 @@ function handleMessage(topic, rawPayload) {
   let isNewDevice = false;
 
   if (!deviceRegistry[deviceId]) {
+    if (lockDiscovery) {
+      blockedUnknownCount += 1;
+      return;
+    }
     isNewDevice = true;
     deviceRegistry[deviceId] = {
       id: deviceId,
@@ -497,6 +512,22 @@ function purgeDevice(id) {
   }
 }
 
+function setDiscoveryLock(locked) {
+  lockDiscovery = Boolean(locked);
+  updateState(LOCK_STATE_TOPIC, lockDiscovery ? 'true' : 'false');
+  console.log(`[rtl_433] Discovery lock ${lockDiscovery ? 'ENABLED (only known sensors)' : 'DISABLED (accepting new sensors)'}`);
+  if (wsBroadcastFn) {
+    wsBroadcastFn({
+      type: 'rtl433_status',
+      connected,
+      lockDiscovery,
+      blockedUnknownCount,
+      ts: Date.now(),
+    });
+  }
+  return getStatus();
+}
+
 function getStatus() {
   return {
     connected,
@@ -504,6 +535,8 @@ function getStatus() {
     deviceCount: Object.keys(deviceRegistry).length,
     lastReceivedAt,
     baseTopic: BASE_TOPIC,
+    lockDiscovery,
+    blockedUnknownCount,
   };
 }
 
@@ -524,6 +557,7 @@ module.exports = {
   blacklistDevice: deleteDevice,
   unblacklistDevice,
   purgeDevice,
+  setDiscoveryLock,
   getStatus,
   isConnected,
   getLastReceivedAt,

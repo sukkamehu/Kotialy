@@ -49,7 +49,12 @@ export function useRtl433() {
         } else if (msg.type === 'rtl433_devices') {
           if (Array.isArray(msg.devices)) setDevices(stableSortRtlDevices(msg.devices));
         } else if (msg.type === 'rtl433_status') {
-          setStatus((prev) => ({ ...prev, connected: msg.connected }));
+          setStatus((prev) => ({
+            ...prev,
+            connected: msg.connected,
+            ...(msg.lockDiscovery !== undefined ? { lockDiscovery: Boolean(msg.lockDiscovery) } : {}),
+            ...(msg.blockedUnknownCount !== undefined ? { blockedUnknownCount: msg.blockedUnknownCount } : {}),
+          }));
         } else if (msg.type === 'rtl433_update') {
           setDevices((prev) =>
             prev.map((d) => {
@@ -167,6 +172,24 @@ export function useRtl433() {
     }
   }, []);
 
+  const setDiscoveryLock = useCallback(async (locked: boolean) => {
+    try {
+      const res = await apiFetch('/api/rtl433/lock', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ locked }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data.status) setStatus(data.status);
+        return { ok: true };
+      }
+      return { ok: false };
+    } catch {
+      return { ok: false };
+    }
+  }, []);
+
   return {
     devices,
     status,
@@ -177,6 +200,7 @@ export function useRtl433() {
     deleteDevice,
     restoreDevice,
     permanentDeleteDevice,
+    setDiscoveryLock,
   };
 }
 

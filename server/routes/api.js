@@ -478,6 +478,17 @@ router.get('/rtl433/status', (req, res) => {
 });
 
 /**
+ * POST /api/rtl433/lock
+ * Lock or unlock discovery of new unknown 433 MHz sensors.
+ * Body: { locked: boolean }
+ */
+router.post('/rtl433/lock', requireAuthOrLan, (req, res) => {
+  const locked = req.body?.locked !== undefined ? Boolean(req.body.locked) : true;
+  const status = rtl433Client.setDiscoveryLock(locked);
+  res.json({ ok: true, status });
+});
+
+/**
  * GET /api/rtl433/devices
  * Returns all discovered 433 MHz devices with telemetry and aliases.
  */
