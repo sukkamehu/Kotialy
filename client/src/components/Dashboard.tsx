@@ -5,6 +5,7 @@ import { StatusBar } from './StatusBar';
 import { CategoryHub, type CategoryId } from './CategoryHub';
 import { HeatingPage } from './HeatingPage';
 import { SaunaPage } from './SaunaPage';
+import { RoborockPage } from './RoborockPage';
 import { DevicesControlPage, type ControlsSubTab } from './DevicesControlPage';
 import { TrendsAndEnergyPage, type TrendsSubTab } from './TrendsAndEnergyPage';
 import { TechnicalAndSettingsPage, type TechnicalSubTab } from './TechnicalAndSettingsPage';
@@ -40,6 +41,7 @@ export type DashboardTab =
   | 'heating'
   | 'temperatures'
   | 'sauna'
+  | 'roborock'
   | 'controls'
   | 'trends'
   | 'apc'
@@ -51,6 +53,7 @@ const VALID_TABS: DashboardTab[] = [
   'heating',
   'temperatures',
   'sauna',
+  'roborock',
   'controls',
   'trends',
   'apc',
@@ -71,7 +74,7 @@ function resolveRoute(raw: string): {
     return { tab: 'controls', controlsSubTab: 'plugs' };
   }
   if (key === 'roborock' || key === 'vacuum' || key === 'imuri') {
-    return { tab: 'controls', controlsSubTab: 'vacuum' };
+    return { tab: 'roborock' };
   }
   if (key === 'victron' || key === 'battery' || key === 'akku' || key === 'akkujarjestelma') {
     return { tab: 'technical', technicalSubTab: 'victron' };
@@ -115,7 +118,8 @@ const NAV_ITEMS: { id: DashboardTab; label: string; icon: string; activeColor: s
   { id: 'heating', label: 'Lämmitys', icon: '🔥', activeColor: '#f59e0b', activeBg: 'rgba(245, 158, 11, 0.16)' },
   { id: 'temperatures', label: 'Lämpömittarit', icon: '🌡️', activeColor: '#38bdf8', activeBg: 'rgba(56, 189, 248, 0.16)' },
   { id: 'sauna', label: 'Sauna', icon: '🧖‍♂️', activeColor: '#fb923c', activeBg: 'rgba(251, 146, 60, 0.16)' },
-  { id: 'controls', label: 'Laitteet & Valot', icon: '🔌', activeColor: '#facc15', activeBg: 'rgba(250, 204, 21, 0.16)' },
+  { id: 'roborock', label: 'Roborock', icon: '🤖', activeColor: '#4ade80', activeBg: 'rgba(74, 222, 128, 0.16)' },
+  { id: 'controls', label: 'Valot & Pistorasiat', icon: '🔌', activeColor: '#facc15', activeBg: 'rgba(250, 204, 21, 0.16)' },
   { id: 'trends', label: 'Trendit & Kulutus', icon: '📈', activeColor: '#c084fc', activeBg: 'rgba(192, 132, 252, 0.16)' },
   { id: 'apc', label: 'APC-Strategia', icon: '⚡', activeColor: '#10b981', activeBg: 'rgba(16, 185, 129, 0.16)' },
   { id: 'technical', label: 'Tekniikka & Akku', icon: '🛠️', activeColor: '#22d3ee', activeBg: 'rgba(34, 211, 238, 0.16)' },
@@ -312,6 +316,13 @@ export function Dashboard({
           {activeTab === 'sauna' && (
             <ErrorBoundary>
               <SaunaPage readOnly={readOnly} />
+            </ErrorBoundary>
+          )}
+
+          {/* VIEW: ROBOROCK */}
+          {activeTab === 'roborock' && (
+            <ErrorBoundary>
+              <RoborockPage readOnly={readOnly} />
             </ErrorBoundary>
           )}
 

@@ -2,7 +2,6 @@ import React, { useState, useEffect } from 'react';
 import { TapoPlugsCard } from './TapoPlugsCard';
 import { OutdoorLightsCard } from './OutdoorLightsCard';
 import { SaunaLightsCard, isSaunaLightDevice } from './SaunaLightsCard';
-import { RoborockCard } from './RoborockCard';
 import { PageHeader } from './PageHeader';
 import { SubTabBar } from './SubTabBar';
 import { ErrorBoundary } from './ErrorBoundary';
@@ -10,12 +9,11 @@ import { useTapo } from '../hooks/useTapo';
 import { useTuyaPlug } from '../hooks/useTuyaPlug';
 import { useOutdoorLights } from '../hooks/useOutdoorLights';
 import { useTuya } from '../hooks/useTuya';
-import { useRoborock } from '../hooks/useRoborock';
 import { apiFetch } from '../lib/api';
 import type { TuyaDevice } from '../types/tuya';
 import type { TrendTopicTarget } from './VariableTrendModal';
 
-export type ControlsSubTab = 'plugs' | 'lighting' | 'vacuum';
+export type ControlsSubTab = 'plugs' | 'lighting';
 
 interface DevicesControlPageProps {
   initialSubTab?: ControlsSubTab;
@@ -34,7 +32,7 @@ export const DevicesControlPage: React.FC<DevicesControlPageProps> = ({
     if (initialSubTab) return initialSubTab;
     try {
       const saved = localStorage.getItem(STORAGE_KEY) as ControlsSubTab | null;
-      if (saved === 'plugs' || saved === 'lighting' || saved === 'vacuum') return saved;
+      if (saved === 'plugs' || saved === 'lighting') return saved;
     } catch {
       // ignore
     }
@@ -60,7 +58,6 @@ export const DevicesControlPage: React.FC<DevicesControlPageProps> = ({
   const { devices: tapoDevices } = useTapo();
   const { status: tuyaPlugStatus } = useTuyaPlug();
   const { status: outdoorLightsStatus } = useOutdoorLights();
-  const { data: roborockData } = useRoborock();
 
   const tapoPower = tapoDevices.reduce((sum, d) => sum + (d.power_w || 0), 0);
   const tuyaPower = tuyaPlugStatus?.telemetry?.power_w ?? 0;
@@ -177,18 +174,6 @@ export const DevicesControlPage: React.FC<DevicesControlPageProps> = ({
             icon: '💡',
             badge: activeLightsTotal > 0 ? `${activeLightsTotal} päällä` : undefined,
             accentColor: '#facc15',
-          },
-          {
-            id: 'vacuum',
-            label: 'Roborock-imuri',
-            icon: '🤖',
-            badge:
-              roborockData?.status?.battery != null
-                ? `${roborockData.status.battery}%`
-                : roborockData?.authenticated
-                ? 'Yhdistetty'
-                : 'Ota käyttöön',
-            accentColor: '#4ade80',
           },
         ]}
       />
@@ -603,12 +588,6 @@ export const DevicesControlPage: React.FC<DevicesControlPageProps> = ({
             </div>
           </div>
         </div>
-      )}
-      {/* SUBTAB 3: ROBOROCK VACUUM */}
-      {subTab === 'vacuum' && (
-        <ErrorBoundary>
-          <RoborockCard readOnly={readOnly} />
-        </ErrorBoundary>
       )}
     </div>
   );

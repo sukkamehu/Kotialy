@@ -8,9 +8,10 @@ import { useTapo } from '../hooks/useTapo';
 import { useMitsubishi } from '../hooks/useMitsubishi';
 import { useOutdoorConsensus } from '../hooks/useOutdoorConsensus';
 import { useVictron } from '../hooks/useVictron';
+import { useRoborock } from '../hooks/useRoborock';
 import { PageHeader } from './PageHeader';
 
-export type CategoryId = 'heating' | 'temperatures' | 'sauna' | 'controls' | 'trends' | 'apc' | 'technical';
+export type CategoryId = 'heating' | 'temperatures' | 'sauna' | 'roborock' | 'controls' | 'trends' | 'apc' | 'technical';
 
 interface CategoryHubProps {
   state: HeishamonState;
@@ -28,6 +29,7 @@ export const CategoryHub: React.FC<CategoryHubProps> = ({
   const { status: mitsuStatus } = useMitsubishi();
   const { data: outdoorConsensusData } = useOutdoorConsensus();
   const { status: victron } = useVictron();
+  const { data: roborock } = useRoborock();
 
   // Outdoor temp (prefer 433 MHz consensus median, fallback to VILP)
   const consensusOutdoorTemp =
@@ -162,6 +164,31 @@ export const CategoryHub: React.FC<CategoryHubProps> = ({
       ],
       description:
         'Kiukaan etäkäynnistys, turva-ajastin, saunan tunnelmavalaistus sekä saunasessioiden kulutus ja historia.',
+    },
+    {
+      id: 'roborock' as CategoryId,
+      title: 'Roborock',
+      subtitle: 'Saros 20 Sonic · Huonesiivous, Telakka & Automaatio',
+      icon: '🤖',
+      color: '#4ade80',
+      borderColor: roborock?.status?.inCleaning ? 'rgba(56, 189, 248, 0.55)' : 'rgba(74, 222, 128, 0.32)',
+      gradient: 'linear-gradient(145deg, rgba(34, 197, 94, 0.12) 0%, rgba(15, 23, 42, 0.88) 100%)',
+      badges: [
+        {
+          label: 'Tila',
+          value: roborock?.status?.stateFi || (roborock?.authenticated ? 'Yhdistetty' : 'Ota käyttöön'),
+          color: roborock?.status?.inCleaning ? '#38bdf8' : roborock?.connected ? '#4ade80' : '#fbbf24',
+          bg: roborock?.connected ? 'rgba(34, 197, 94, 0.15)' : 'rgba(245, 158, 11, 0.14)',
+        },
+        {
+          label: 'Akku',
+          value: roborock?.status?.battery != null ? `${roborock.status.battery} %` : '—',
+          color: '#38bdf8',
+          bg: 'rgba(56, 189, 248, 0.14)',
+        },
+      ],
+      description:
+        'Koko kodin ja huonekohtainen siivous, moppien pesu, pölysäiliön tyhjennys, huoltolaskurit sekä älykkäät ajastukset.',
     },
     {
       id: 'controls' as CategoryId,
