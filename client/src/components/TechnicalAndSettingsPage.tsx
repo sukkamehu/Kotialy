@@ -4,13 +4,14 @@ import { HydraulicDiagramPage } from './HydraulicDiagramPage';
 import { PanasonicSettingsCard } from './PanasonicSettingsCard';
 import { BatteryDiagramPage } from './BatteryDiagramPage';
 import { VictronBatteryView } from './VictronBatteryView';
+import { ApcStrategyPage } from './ApcStrategyPage';
 import { PageHeader } from './PageHeader';
 import { SubTabBar } from './SubTabBar';
 import { ErrorBoundary } from './ErrorBoundary';
 import { useVictron } from '../hooks/useVictron';
 import type { TrendTopicTarget } from './VariableTrendModal';
 
-export type TechnicalSubTab = 'victron' | 'hydraulics' | 'battery' | 'settings';
+export type TechnicalSubTab = 'victron' | 'apc' | 'hydraulics' | 'battery' | 'settings';
 
 interface TechnicalAndSettingsPageProps {
   state: HeishamonState;
@@ -33,6 +34,7 @@ export const TechnicalAndSettingsPage: React.FC<TechnicalAndSettingsPageProps> =
     if (initialSubTab) return initialSubTab;
     if (typeof window !== 'undefined') {
       const h = (window.location.hash || '').toLowerCase();
+      if (h.includes('apc')) return 'apc';
       if (h.includes('victron') || h.includes('akku')) return 'victron';
       if (h.includes('setting') || h.includes('asetus')) return 'settings';
       if (h.includes('sahkokaavio')) return 'battery';
@@ -40,7 +42,7 @@ export const TechnicalAndSettingsPage: React.FC<TechnicalAndSettingsPageProps> =
     }
     try {
       const saved = localStorage.getItem(STORAGE_KEY) as TechnicalSubTab | null;
-      if (saved === 'victron' || saved === 'hydraulics' || saved === 'battery' || saved === 'settings') {
+      if (saved === 'victron' || saved === 'apc' || saved === 'hydraulics' || saved === 'battery' || saved === 'settings') {
         return saved;
       }
     } catch {
@@ -74,7 +76,7 @@ export const TechnicalAndSettingsPage: React.FC<TechnicalAndSettingsPageProps> =
       <PageHeader
         icon="🛠️"
         title="Tekniikka & Akku"
-        subtitle="Victron Venus OS -live-seuranta, putkiston hydraulikaavio, akkujärjestelmän sähkökaavio ja Panasonic-asetusmuistio"
+        subtitle="Victron Venus OS -akusto, APC-pörssiohjaus, putkiston hydraulikaavio, sähkökaavio ja Panasonic-asetusmuistio"
       />
 
       <SubTabBar<TechnicalSubTab>
@@ -83,6 +85,7 @@ export const TechnicalAndSettingsPage: React.FC<TechnicalAndSettingsPageProps> =
         ariaLabel="Teknisen tilan näkymät"
         tabs={[
           { id: 'victron', label: 'Victron Akusto (Live)', icon: '🔋', badge: victronBadge, accentColor: '#4ade80' },
+          { id: 'apc', label: 'APC-Strategia', icon: '⚡', accentColor: '#10b981' },
           { id: 'hydraulics', label: 'Hydraulikaavio', icon: '🛠️', accentColor: '#22d3ee' },
           { id: 'battery', label: 'Sähkö- ja akkukaavio', icon: '📐', accentColor: '#10b981' },
           { id: 'settings', label: 'Asetusmuistio', icon: '⚙️', accentColor: '#c084fc' },
@@ -92,6 +95,12 @@ export const TechnicalAndSettingsPage: React.FC<TechnicalAndSettingsPageProps> =
       {subTab === 'victron' && (
         <ErrorBoundary>
           <VictronBatteryView onOpenTrend={onOpenTrend} readOnly={readOnly} />
+        </ErrorBoundary>
+      )}
+
+      {subTab === 'apc' && (
+        <ErrorBoundary>
+          <ApcStrategyPage readOnly={readOnly} embedded />
         </ErrorBoundary>
       )}
 

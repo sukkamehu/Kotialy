@@ -11,7 +11,7 @@ import { useVictron } from '../hooks/useVictron';
 import { useRoborock } from '../hooks/useRoborock';
 import { PageHeader } from './PageHeader';
 
-export type CategoryId = 'heating' | 'temperatures' | 'sauna' | 'roborock' | 'controls' | 'trends' | 'apc' | 'technical';
+export type CategoryId = 'heating' | 'temperatures' | 'sauna' | 'roborock' | 'controls' | 'trends' | 'technical';
 
 interface CategoryHubProps {
   state: HeishamonState;
@@ -252,34 +252,9 @@ export const CategoryHub: React.FC<CategoryHubProps> = ({
         'Kuukausikalenteri, tuntitason sähködata, sähkölaskun kustannukset, lämpöpumpun COP ja kaikkien anturien trendit.',
     },
     {
-      id: 'apc' as CategoryId,
-      title: 'APC-Strategia',
-      subtitle: 'Pörssisähköoptimointi, Tariffit, Rajat & Päätösloki',
-      icon: '⚡',
-      color: '#10b981',
-      borderColor: 'rgba(16, 185, 129, 0.32)',
-      gradient: 'linear-gradient(145deg, rgba(16, 185, 129, 0.12) 0%, rgba(15, 23, 42, 0.88) 100%)',
-      badges: [
-        {
-          label: 'Ohjaus',
-          value: 'Reaaliaikainen APC',
-          color: '#4ade80',
-          bg: 'rgba(34, 197, 94, 0.15)',
-        },
-        {
-          label: 'Anturit',
-          value: `${climateSensors.length + (mitsuStatus?.units.length || 0)} kpl live`,
-          color: '#38bdf8',
-          bg: 'rgba(56, 189, 248, 0.12)',
-        },
-      ],
-      description:
-        'Pörssisähkön hintahuippujen väistö, halpojen tuntien varaustehot, pumppujen automaatio ja reaaliaikainen päätösloki.',
-    },
-    {
       id: 'technical' as CategoryId,
       title: 'Tekniikka & Akku',
-      subtitle: 'Victron MultiPlus-II Live, Hydraulikaavio & Asetusmuistio',
+      subtitle: 'Victron Akusto, APC-Strategia, Hydraulikaavio & Asetusmuistio',
       icon: '🛠️',
       color: '#22d3ee',
       borderColor: 'rgba(34, 211, 238, 0.32)',
@@ -299,14 +274,14 @@ export const CategoryHub: React.FC<CategoryHubProps> = ({
           bg: victron?.connected ? 'rgba(34, 197, 94, 0.15)' : 'rgba(148, 163, 184, 0.1)',
         },
         {
-          label: 'Hydrauliikka',
-          value: '4-putki + 100L',
+          label: 'Ohjaus',
+          value: 'APC + Hydrauliikka',
           color: '#22d3ee',
           bg: 'rgba(6, 182, 212, 0.15)',
         },
       ],
       description:
-        'Victron Venus OS -akuston ja MultiPlus-II:n reaaliaikainen seuranta, putkiston hydraulikaavio, sähkökaavio ja Panasonic-asetusmuistio.',
+        'Victron Venus OS -akusto, APC-pörssiohjauksen strategia ja päätösloki, putkiston hydraulikaavio, sähkökaavio ja Panasonic-asetusmuistio.',
     },
   ];
 

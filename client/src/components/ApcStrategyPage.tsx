@@ -12,6 +12,7 @@ const APC_SUBTAB_KEY = 'kotialy_apc_active_tab';
 
 interface ApcStrategyPageProps {
   readOnly?: boolean;
+  embedded?: boolean;
 }
 
 const STRATEGY_DETAILS: Record<ApcMode, {
@@ -76,7 +77,7 @@ const STRATEGY_DETAILS: Record<ApcMode, {
   },
 };
 
-export function ApcStrategyPage({ readOnly = false }: ApcStrategyPageProps) {
+export function ApcStrategyPage({ readOnly = false, embedded = false }: ApcStrategyPageProps) {
   const {
     status,
     saving,
@@ -442,24 +443,35 @@ export function ApcStrategyPage({ readOnly = false }: ApcStrategyPageProps) {
 
   return (
     <div className="page-stack">
-      <PageHeader
-        icon="⚡"
-        title="APC Älykäs Pörssiohjaus"
-        subtitle="Optimoi Panasonic Aquarea -lämpöpumpun ja laitteiden toimintaa Nord Pool -pörssisähkön, siirtohintojen ja sääennusteen mukaan"
-        badge={
-          <span
-            className="badge"
-            style={{
-              background: isEnabled ? 'rgba(16, 185, 129, 0.18)' : 'rgba(244, 63, 94, 0.18)',
-              color: isEnabled ? '#10b981' : '#f43f5e',
-              border: isEnabled ? '1px solid rgba(16, 185, 129, 0.4)' : '1px solid rgba(244, 63, 94, 0.4)',
-            }}
-          >
-            {isEnabled ? '● Aktiivinen' : '○ Pois päältä'}
-          </span>
-        }
-        actions={
-          !readOnly ? (
+      {embedded ? (
+        <div
+          className="card"
+          style={{
+            padding: '12px 16px',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: 10,
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+            <span style={{ fontSize: 18 }}>⚡</span>
+            <span style={{ fontSize: 15, fontWeight: 700, color: 'var(--text-primary)' }}>
+              APC Älykäs Pörssiohjaus
+            </span>
+            <span
+              className="badge"
+              style={{
+                background: isEnabled ? 'rgba(16, 185, 129, 0.18)' : 'rgba(244, 63, 94, 0.18)',
+                color: isEnabled ? '#10b981' : '#f43f5e',
+                border: isEnabled ? '1px solid rgba(16, 185, 129, 0.4)' : '1px solid rgba(244, 63, 94, 0.4)',
+              }}
+            >
+              {isEnabled ? '● Aktiivinen' : '○ Pois päältä'}
+            </span>
+          </div>
+          {!readOnly && (
             <button
               type="button"
               onClick={() => toggleEnabled()}
@@ -468,9 +480,39 @@ export function ApcStrategyPage({ readOnly = false }: ApcStrategyPageProps) {
             >
               {isEnabled ? '⏸️ Kytke APC pois päältä' : '▶️ Ota APC käyttöön'}
             </button>
-          ) : undefined
-        }
-      />
+          )}
+        </div>
+      ) : (
+        <PageHeader
+          icon="⚡"
+          title="APC Älykäs Pörssiohjaus"
+          subtitle="Optimoi Panasonic Aquarea -lämpöpumpun ja laitteiden toimintaa Nord Pool -pörssisähkön, siirtohintojen ja sääennusteen mukaan"
+          badge={
+            <span
+              className="badge"
+              style={{
+                background: isEnabled ? 'rgba(16, 185, 129, 0.18)' : 'rgba(244, 63, 94, 0.18)',
+                color: isEnabled ? '#10b981' : '#f43f5e',
+                border: isEnabled ? '1px solid rgba(16, 185, 129, 0.4)' : '1px solid rgba(244, 63, 94, 0.4)',
+              }}
+            >
+              {isEnabled ? '● Aktiivinen' : '○ Pois päältä'}
+            </span>
+          }
+          actions={
+            !readOnly ? (
+              <button
+                type="button"
+                onClick={() => toggleEnabled()}
+                disabled={saving}
+                className={`btn btn-sm ${isEnabled ? 'btn-secondary' : 'btn-primary'}`}
+              >
+                {isEnabled ? '⏸️ Kytke APC pois päältä' : '▶️ Ota APC käyttöön'}
+              </button>
+            ) : undefined
+          }
+        />
+      )}
 
       <SubTabBar<ApcSubTab>
         activeTab={apcTab}

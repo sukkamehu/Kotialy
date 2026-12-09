@@ -9,7 +9,6 @@ import { RoborockPage } from './RoborockPage';
 import { DevicesControlPage, type ControlsSubTab } from './DevicesControlPage';
 import { TrendsAndEnergyPage, type TrendsSubTab } from './TrendsAndEnergyPage';
 import { TechnicalAndSettingsPage, type TechnicalSubTab } from './TechnicalAndSettingsPage';
-import { ApcStrategyPage } from './ApcStrategyPage';
 import { TemperaturesPage } from './TemperaturesPage';
 import { VariableTrendModal, type TrendTopicTarget } from './VariableTrendModal';
 import { OutdoorWeatherModal } from './OutdoorWeatherModal';
@@ -44,7 +43,6 @@ export type DashboardTab =
   | 'roborock'
   | 'controls'
   | 'trends'
-  | 'apc'
   | 'technical'
   | 'experimental';
 
@@ -56,7 +54,6 @@ const VALID_TABS: DashboardTab[] = [
   'roborock',
   'controls',
   'trends',
-  'apc',
   'technical',
   'experimental',
 ];
@@ -76,6 +73,9 @@ function resolveRoute(raw: string): {
   if (key === 'roborock' || key === 'vacuum' || key === 'imuri') {
     return { tab: 'roborock' };
   }
+  if (key === 'apc' || key === 'apc_strategy') {
+    return { tab: 'technical', technicalSubTab: 'apc' };
+  }
   if (key === 'victron' || key === 'battery' || key === 'akku' || key === 'akkujarjestelma') {
     return { tab: 'technical', technicalSubTab: 'victron' };
   }
@@ -94,7 +94,6 @@ function resolveRoute(raw: string): {
   if (key === 'dashboard') return { tab: 'heating' };
   if (key === 'smartlife' || key === 'temperature' || key === 'climate') return { tab: 'temperatures' };
   if (key === 'herrfors' || key === 'history') return { tab: 'trends' };
-  if (key === 'apc_strategy') return { tab: 'apc' };
   if (key === 'radio' || key === 'sdr' || key === 'satellite' || key === 'satelliitti') return { tab: 'experimental' };
   return { tab: 'hub' };
 }
@@ -121,7 +120,6 @@ const NAV_ITEMS: { id: DashboardTab; label: string; icon: string; activeColor: s
   { id: 'roborock', label: 'Roborock', icon: '🤖', activeColor: '#4ade80', activeBg: 'rgba(74, 222, 128, 0.16)' },
   { id: 'controls', label: 'Valot & Pistorasiat', icon: '🔌', activeColor: '#facc15', activeBg: 'rgba(250, 204, 21, 0.16)' },
   { id: 'trends', label: 'Trendit & Kulutus', icon: '📈', activeColor: '#c084fc', activeBg: 'rgba(192, 132, 252, 0.16)' },
-  { id: 'apc', label: 'APC-Strategia', icon: '⚡', activeColor: '#10b981', activeBg: 'rgba(16, 185, 129, 0.16)' },
   { id: 'technical', label: 'Tekniikka & Akku', icon: '🛠️', activeColor: '#22d3ee', activeBg: 'rgba(34, 211, 238, 0.16)' },
 ];
 
@@ -238,7 +236,7 @@ export function Dashboard({
         onOpenNotifications={() => setNotificationsOpen(true)}
         onNavigateHome={() => handleTabChange('hub')}
         onOpenTrends={() => handleTabChange('trends')}
-        onOpenApc={() => handleTabChange('apc')}
+        onOpenApc={() => handleTabChange('technical', { technicalSubTab: 'apc' })}
         onOpenVictron={(currentSoc) =>
           setTrendTarget({
             topic: 'victron/battery/soc',
@@ -296,7 +294,7 @@ export function Dashboard({
                 state={state}
                 onOpenTrend={setTrendTarget}
                 onOpenOutdoorWeather={() => setOutdoorModalOpen(true)}
-                onOpenApc={() => handleTabChange('apc')}
+                onOpenApc={() => handleTabChange('technical', { technicalSubTab: 'apc' })}
                 readOnly={readOnly}
               />
             </ErrorBoundary>
@@ -357,13 +355,6 @@ export function Dashboard({
             </ErrorBoundary>
           )}
 
-          {/* VIEW: APC-AUTOMAATIOSTRATEGIA */}
-          {activeTab === 'apc' && (
-            <ErrorBoundary>
-              <ApcStrategyPage readOnly={readOnly} />
-            </ErrorBoundary>
-          )}
-
           {/* VIEW: TEKNIIKKA & AKKU */}
           {activeTab === 'technical' && (
             <ErrorBoundary>
@@ -391,14 +382,14 @@ export function Dashboard({
       <ElectricityPriceModal
         isOpen={priceModalOpen}
         onClose={() => setPriceModalOpen(false)}
-        onOpenApc={() => handleTabChange('apc')}
+        onOpenApc={() => handleTabChange('technical', { technicalSubTab: 'apc' })}
       />
       <VilpEstimateModal
         isOpen={vilpModalOpen}
         onClose={() => setVilpModalOpen(false)}
         state={state}
         onOpenTrends={() => handleTabChange('trends')}
-        onOpenApc={() => handleTabChange('apc')}
+        onOpenApc={() => handleTabChange('technical', { technicalSubTab: 'apc' })}
       />
       {notificationsOpen && <NotificationsModal onClose={() => setNotificationsOpen(false)} />}
     </div>
