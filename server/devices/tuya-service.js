@@ -1581,24 +1581,31 @@ class TuyaService {
 
   /**
    * Apply one of the sauna lighting presets (used by ESP32 wall display & MQTT)
-   * Supported presets: kiuashehku | saunakulta | lammin | kirkas | off (or 'next' to cycle)
+   * Ordered strictly from dimmest cozy mood to brightest cleaning light:
+   * savusauna -> kiuashehku -> meripihka -> saunakulta -> lammin -> kirkas
    */
   async setSaunaLightPreset(presetName) {
     const PRESETS = {
-      kiuashehku: { power: true, mode: 'colour', colorHsv: { h: 20, s: 960, v: 500 } },
-      saunakulta: { power: true, mode: 'colour', colorHsv: { h: 38, s: 800, v: 900 } },
-      lammin: { power: true, mode: 'white', colorTemp: 1000, brightness: 700 },
+      savusauna: { power: true, mode: 'colour', colorHsv: { h: 16, s: 980, v: 250 } },
+      kiuashehku: { power: true, mode: 'colour', colorHsv: { h: 22, s: 950, v: 450 } },
+      meripihka: { power: true, mode: 'colour', colorHsv: { h: 32, s: 860, v: 660 } },
+      saunakulta: { power: true, mode: 'colour', colorHsv: { h: 42, s: 720, v: 880 } },
+      lammin: { power: true, mode: 'white', colorTemp: 1000, brightness: 750 },
       kirkas: { power: true, mode: 'white', colorTemp: 0, brightness: 1000 },
       off: { power: false },
     };
-    const ORDER = ['kiuashehku', 'saunakulta', 'lammin', 'kirkas', 'off'];
+    const ORDER = ['savusauna', 'kiuashehku', 'meripihka', 'saunakulta', 'lammin', 'kirkas'];
 
     let key = String(presetName || '').trim().toLowerCase();
     if (key === 'next' || key === 'cycle') {
       const idx = ORDER.indexOf(this.currentSaunaLightPreset);
       key = ORDER[(idx + 1) % ORDER.length];
+    } else if (key === 'savu') {
+      key = 'savusauna';
     } else if (key === 'hehku') {
       key = 'kiuashehku';
+    } else if (key === 'pihka' || key === 'kynttila') {
+      key = 'meripihka';
     } else if (key === 'kulta') {
       key = 'saunakulta';
     } else if (key === 'lämmin' || key === 'warm' || key === 'white') {

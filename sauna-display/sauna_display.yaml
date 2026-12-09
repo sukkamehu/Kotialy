@@ -139,19 +139,21 @@ mqtt:
     - topic: tuya/sauna/light_preset
       then:
         - lambda: |-
-            if (x == "kiuashehku") id(light_preset_idx) = 0;
-            else if (x == "saunakulta") id(light_preset_idx) = 1;
-            else if (x == "lammin") id(light_preset_idx) = 2;
-            else if (x == "kirkas") id(light_preset_idx) = 3;
-            else if (x == "off") id(light_preset_idx) = 4;
+            if (x == "savusauna") id(light_preset_idx) = 0;
+            else if (x == "kiuashehku") id(light_preset_idx) = 1;
+            else if (x == "meripihka") id(light_preset_idx) = 2;
+            else if (x == "saunakulta") id(light_preset_idx) = 3;
+            else if (x == "lammin") id(light_preset_idx) = 4;
+            else if (x == "kirkas") id(light_preset_idx) = 5;
     - topic: panasonic_heat_pump/tuya/sauna/light_preset
       then:
         - lambda: |-
-            if (x == "kiuashehku") id(light_preset_idx) = 0;
-            else if (x == "saunakulta") id(light_preset_idx) = 1;
-            else if (x == "lammin") id(light_preset_idx) = 2;
-            else if (x == "kirkas") id(light_preset_idx) = 3;
-            else if (x == "off") id(light_preset_idx) = 4;
+            if (x == "savusauna") id(light_preset_idx) = 0;
+            else if (x == "kiuashehku") id(light_preset_idx) = 1;
+            else if (x == "meripihka") id(light_preset_idx) = 2;
+            else if (x == "saunakulta") id(light_preset_idx) = 3;
+            else if (x == "lammin") id(light_preset_idx) = 4;
+            else if (x == "kirkas") id(light_preset_idx) = 5;
 
 # ─── Fonts ──────────────────────────────────────────────────────────────────
 font:
@@ -309,11 +311,11 @@ globals:
     type: int
     restore_value: no
     initial_value: "0"
-  # 0=Hehku, 1=Kulta, 2=Lämmin, 3=Kirkas, 4=Pois
+  # 0=Savusauna, 1=Hehku, 2=Pihka, 3=Kulta, 4=Lämmin, 5=Kirkas (dim -> bright)
   - id: light_preset_idx
     type: int
     restore_value: no
-    initial_value: "2"
+    initial_value: "1"
 
 # ─── 2-Stage Auto-Dimming & Sleep Timer ────────────────────────────────────
 interval:
@@ -394,13 +396,13 @@ touchscreen:
             // Bottom button row (y: 168..234, generous hit area ty >= 152)
             if (ty >= 152) {
               if (tx >= 218) {
-                // Right button: cycle sauna light color presets (snappy 350ms debounce)
+                // Right button: cycle 6 sauna light presets from dimmest to brightest (snappy 350ms debounce)
                 if (now - id(last_touch_ts) < 350) return;
                 id(last_touch_ts) = now;
 
-                int next_idx = (id(light_preset_idx) + 1) % 5;
+                int next_idx = (id(light_preset_idx) + 1) % 6;
                 id(light_preset_idx) = next_idx;
-                const char* presets[5] = {"kiuashehku", "saunakulta", "lammin", "kirkas", "off"};
+                const char* presets[6] = {"savusauna", "kiuashehku", "meripihka", "saunakulta", "lammin", "kirkas"};
                 id(mqtt_client).publish("cmnd/sauna/light_preset", presets[next_idx]);
               } else {
                 // Left button: toggle sauna heater (default 105 min = 1h 45m)
@@ -533,43 +535,47 @@ display:
         }
       }
 
-      // Compact Light Color Preset Button (90 x 66, x: 222..312)
+      // Compact Light Color Preset Button (90 x 66, x: 222..312) — dimmest -> brightest
       int lidx = id(light_preset_idx);
-      Color l_bg = id(col_card_bg);
-      Color l_border = id(col_card_border);
-      Color l_text = id(col_text_muted);
-      const char* l_label = "Pois";
+      Color l_bg = Color(102, 34, 10);
+      Color l_border = Color(210, 86, 28);
+      const char* l_label = "Savu";
 
       if (lidx == 0) {
-        l_bg = Color(168, 62, 14);
-        l_border = id(col_accent_orange);
-        l_text = id(col_text_main);
-        l_label = "Hehku";
+        l_bg = Color(92, 30, 10);
+        l_border = Color(205, 82, 26);
+        l_label = "Savu";
       } else if (lidx == 1) {
-        l_bg = Color(154, 108, 12);
-        l_border = id(col_accent_amber);
-        l_text = id(col_text_main);
-        l_label = "Kulta";
+        l_bg = Color(156, 54, 12);
+        l_border = id(col_accent_orange);
+        l_label = "Hehku";
       } else if (lidx == 2) {
-        l_bg = Color(102, 92, 68);
-        l_border = Color(255, 240, 200);
-        l_text = id(col_text_main);
-        l_label = "Lämmin";
+        l_bg = Color(168, 86, 14);
+        l_border = Color(250, 158, 45);
+        l_label = "Pihka";
       } else if (lidx == 3) {
-        l_bg = Color(56, 104, 158);
+        l_bg = Color(162, 118, 16);
+        l_border = id(col_accent_amber);
+        l_label = "Kulta";
+      } else if (lidx == 4) {
+        l_bg = Color(118, 108, 82);
+        l_border = Color(255, 240, 200);
+        l_label = "Lämmin";
+      } else {
+        l_bg = Color(58, 110, 168);
         l_border = Color(205, 235, 255);
-        l_text = id(col_text_main);
         l_label = "Kirkas";
       }
 
       it.filled_rectangle(222, 168, 90, 66, l_bg);
       it.rectangle(222, 168, 90, 66, l_border);
-      it.printf(267, 174, id(font_sm), lidx == 4 ? id(col_text_muted) : Color(235, 240, 250), TextAlign::TOP_CENTER, "VALO");
-      it.printf(267, 192, id(font_title), l_text, TextAlign::TOP_CENTER, "%s", l_label);
+      it.printf(267, 174, id(font_sm), Color(235, 240, 250), TextAlign::TOP_CENTER, "VALO");
+      it.printf(267, 192, id(font_title), id(col_text_main), TextAlign::TOP_CENTER, "%s", l_label);
 
-      // 4-dot mode indicator (0..3 lit modes, all dim when Pois)
-      for (int d = 0; d < 4; d++) {
-        int cx = 249 + d * 12;
-        Color dot_col = (d == lidx) ? Color(255, 255, 255) : Color(65, 75, 95);
-        it.filled_circle(cx, 222, 3, dot_col);
+      // 6-dot brightness progression indicator (dim -> bright)
+      for (int d = 0; d < 6; d++) {
+        int cx = 237 + d * 12;
+        bool filled = (d <= lidx);
+        Color dot_col = (d == lidx) ? Color(255, 255, 255) : (filled ? Color(210, 215, 225) : Color(55, 65, 85));
+        it.filled_circle(cx, 222, d == lidx ? 3 : 2, dot_col);
       }
