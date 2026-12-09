@@ -84,7 +84,7 @@ export const TemperaturesPage: React.FC<TemperaturesPageProps> = ({
   const { devices: rtlDevices, status: rtlStatus, refresh: refreshRtl } = useRtl433();
 
   const [rtlModalOpen, setRtlModalOpen] = useState(false);
-  const [selectedSensorId, setSelectedSensorId] = useState<string>('mitsubishi_alakerta');
+  const [selectedSensorId, setSelectedSensorId] = useState<string>('');
   const [historyPreset, setHistoryPreset] = useState<TemperatureHistoryPreset>('today');
   const [selectedDate, setSelectedDate] = useState<string>(() => toLocalDateString());
   const [historyData, setHistoryData] = useState<SensorHistoryPoint[]>([]);
@@ -293,13 +293,13 @@ export const TemperaturesPage: React.FC<TemperaturesPageProps> = ({
     };
   }, [outdoorRtlSensors]);
 
-  // Auto-select first sensor (prefer Alakerta)
+  // Auto-select first accurate room sensor (prefer Alakerta Tuya/Zigbee sensor over ILP)
   const selectedSensor = useMemo<UnifiedClimateSensor | null>(() => {
     if (unifiedSensors.length === 0) return null;
     return (
       unifiedSensors.find((s) => s.id === selectedSensorId) ||
-      unifiedSensors.find((s) => s.id === 'mitsubishi_alakerta') ||
-      unifiedSensors.find((s) => s.name.toLowerCase().includes('alakerta')) ||
+      unifiedSensors.find((s) => s.source === 'tuya' && s.name.toLowerCase().includes('alakerta')) ||
+      unifiedSensors.find((s) => s.source === 'tuya') ||
       unifiedSensors[0]
     );
   }, [unifiedSensors, selectedSensorId]);
@@ -616,7 +616,7 @@ export const TemperaturesPage: React.FC<TemperaturesPageProps> = ({
         }
       />
 
-      {/* Hero Overview Cards: Main house average, Mitsubishi ILPs & key spots */}
+      {/* Hero Overview Cards: Main house average & Outdoor consensus */}
       <div
         style={{
           display: 'grid',
@@ -710,139 +710,7 @@ export const TemperaturesPage: React.FC<TemperaturesPageProps> = ({
           </div>
         </div>
 
-        {/* 2. Alakerta Mitsubishi ILP */}
-        <div
-          onClick={() => {
-            const s = unifiedSensors.find((x) => x.id === 'mitsubishi_alakerta');
-            if (s) setSelectedSensor(s);
-          }}
-          style={{
-            background: 'linear-gradient(145deg, rgba(14, 165, 233, 0.14) 0%, rgba(15, 23, 42, 0.95) 100%)',
-            border: selectedSensor?.id === 'mitsubishi_alakerta' ? '2px solid #38bdf8' : '1px solid rgba(14, 165, 233, 0.35)',
-            borderRadius: 16,
-            padding: '16px 18px',
-            boxShadow: '0 8px 24px rgba(14, 165, 233, 0.12)',
-            display: 'flex',
-            flexDirection: 'column',
-            justifyContent: 'space-between',
-            gap: 10,
-            cursor: 'pointer',
-            transition: 'all 0.18s ease',
-          }}
-        >
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <span style={{ fontSize: 20 }}>🛋️</span>
-              <div>
-                <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--text-primary)' }}>
-                  Alakerta (Mitsubishi ILP)
-                </div>
-                <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-                  Ilmalämpöpumppu & Mittaus
-                </div>
-              </div>
-            </div>
-            <span
-              style={{
-                fontSize: 10,
-                fontWeight: 700,
-                padding: '2px 8px',
-                borderRadius: 12,
-                background: 'rgba(14, 165, 233, 0.2)',
-                color: '#38bdf8',
-                border: '1px solid rgba(14, 165, 233, 0.3)',
-              }}
-            >
-              Pyynti {mitsuAlakerta?.targetTemperature != null ? `${mitsuAlakerta.targetTemperature} °C` : '--'}
-            </span>
-          </div>
-
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginTop: 4 }}>
-            <div>
-              <span style={{ fontSize: '2rem', fontWeight: 800, color: '#38bdf8', letterSpacing: '-0.02em' }}>
-                {mitsuAlakerta?.currentTemperature != null ? `${mitsuAlakerta.currentTemperature.toFixed(1)} °C` : '--'}
-              </span>
-            </div>
-            <div style={{ fontSize: 12, color: 'var(--text-secondary)', fontWeight: 600 }}>
-              {mitsuAlakerta?.mode === 'HEAT' ? '🔥 Lämmittää' : mitsuAlakerta?.mode === 'COOL' ? '❄️ Jäähdyttää' : mitsuAlakerta?.mode ?? 'Valmiustila'}
-            </div>
-          </div>
-
-          <div style={{ fontSize: 11, color: 'var(--text-muted)', borderTop: '1px solid rgba(255,255,255,0.06)', paddingTop: 8, display: 'flex', justifyContent: 'space-between' }}>
-            <span>Tuya: {alakertaSensor?.properties.temperature != null ? `${alakertaSensor.properties.temperature}°C` : 'Ei anturia'}</span>
-            <span style={{ color: mitsuAlakerta?.connected ? '#4ade80' : '#f87171' }}>
-              {mitsuAlakerta?.connected ? '● Online (WiFi)' : '○ Offline'}
-            </span>
-          </div>
-        </div>
-
-        {/* 3. Yläkerta Mitsubishi ILP */}
-        <div
-          onClick={() => {
-            const s = unifiedSensors.find((x) => x.id === 'mitsubishi_ylakerta');
-            if (s) setSelectedSensor(s);
-          }}
-          style={{
-            background: 'linear-gradient(145deg, rgba(168, 85, 247, 0.14) 0%, rgba(15, 23, 42, 0.95) 100%)',
-            border: selectedSensor?.id === 'mitsubishi_ylakerta' ? '2px solid #c084fc' : '1px solid rgba(168, 85, 247, 0.35)',
-            borderRadius: 16,
-            padding: '16px 18px',
-            boxShadow: '0 8px 24px rgba(168, 85, 247, 0.12)',
-            display: 'flex',
-            flexDirection: 'column',
-            justifyContent: 'space-between',
-            gap: 10,
-            cursor: 'pointer',
-            transition: 'all 0.18s ease',
-          }}
-        >
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <span style={{ fontSize: 20 }}>🏠</span>
-              <div>
-                <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--text-primary)' }}>
-                  Yläkerta (Mitsubishi ILP)
-                </div>
-                <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-                  Ilmalämpöpumppu & Työhuone
-                </div>
-              </div>
-            </div>
-            <span
-              style={{
-                fontSize: 10,
-                fontWeight: 700,
-                padding: '2px 8px',
-                borderRadius: 12,
-                background: 'rgba(168, 85, 247, 0.2)',
-                color: '#c084fc',
-                border: '1px solid rgba(168, 85, 247, 0.3)',
-              }}
-            >
-              Pyynti {mitsuYlakerta?.targetTemperature != null ? `${mitsuYlakerta.targetTemperature} °C` : '--'}
-            </span>
-          </div>
-
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginTop: 4 }}>
-            <div>
-              <span style={{ fontSize: '2rem', fontWeight: 800, color: '#c084fc', letterSpacing: '-0.02em' }}>
-                {mitsuYlakerta?.currentTemperature != null ? `${mitsuYlakerta.currentTemperature.toFixed(1)} °C` : '--'}
-              </span>
-            </div>
-            <div style={{ fontSize: 12, color: 'var(--text-secondary)', fontWeight: 600 }}>
-              {mitsuYlakerta?.mode === 'HEAT' ? '🔥 Lämmittää' : mitsuYlakerta?.mode === 'COOL' ? '❄️ Jäähdyttää' : mitsuYlakerta?.mode ?? 'Valmiustila'}
-            </div>
-          </div>
-
-          <div style={{ fontSize: 11, color: 'var(--text-muted)', borderTop: '1px solid rgba(255,255,255,0.06)', paddingTop: 8, display: 'flex', justifyContent: 'space-between' }}>
-            <span>Työhuone: {ylakertaSensor?.properties.temperature != null ? `${ylakertaSensor.properties.temperature}°C` : 'Ei anturia'}</span>
-            <span style={{ color: mitsuYlakerta?.connected ? '#4ade80' : '#f87171' }}>
-              {mitsuYlakerta?.connected ? '● Online (WiFi)' : '○ Offline'}
-            </span>
-          </div>
-        </div>
-
-        {/* 4. Ulkoilma */}
+        {/* 2. Ulkoilma */}
         <div
           onClick={() => {
             const s = unifiedSensors.find((x) => x.id === 'rtl433_outdoor_consensus') ||
