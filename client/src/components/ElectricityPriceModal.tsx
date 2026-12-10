@@ -23,6 +23,7 @@ interface ElectricityPriceModalProps {
 type PriceTimeframe = 'today' | 'tomorrow' | 'today_tomorrow' | '7d';
 type PriceResolution = '1h' | '15m';
 type PriceViewMode = 'chart' | 'list';
+type QuarterBlock = 'all' | 0 | 1 | 2 | 3;
 
 interface PriceSlotItem {
   timestamp: number;
@@ -82,6 +83,11 @@ export const ElectricityPriceModal: React.FC<ElectricityPriceModalProps> = ({
     typeof window !== 'undefined' && window.innerWidth < 768 ? 'today' : 'today_tomorrow'
   );
   const [resolution, setResolution] = useState<PriceResolution>('1h');
+  const [quarterBlock, setQuarterBlock] = useState<QuarterBlock>(() =>
+    typeof window !== 'undefined' && window.innerWidth < 768
+      ? (Math.floor(new Date().getHours() / 6) as 0 | 1 | 2 | 3)
+      : 'all'
+  );
   const [viewMode, setViewMode] = useState<PriceViewMode>('chart');
   const [prices, setPrices] = useState<NordpoolPrice[]>([]);
   const [stats, setStats] = useState<NordpoolStats | null>(null);
@@ -110,10 +116,28 @@ export const ElectricityPriceModal: React.FC<ElectricityPriceModalProps> = ({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, onClose]);
 
-  // Reset inspected slot when switching timeframe/resolution
+  // Reset inspected slot when switching timeframe/resolution/block
   useEffect(() => {
     setInspectedTs(null);
-  }, [timeframe, resolution]);
+  }, [timeframe, resolution, quarterBlock]);
+
+  // On mobile, switching to 15-min automatically zooms into a clean 6-hour block (24 fat tappable bars)
+  const handleSelectResolution = useCallback(
+    (res: PriceResolution) => {
+      setResolution(res);
+      if (res === '15m' && isMobile) {
+        if (timeframe === 'today_tomorrow') {
+          setTimeframe('today');
+        }
+        setQuarterBlock(
+          timeframe === 'tomorrow' ? 1 : (Math.floor(new Date().getHours() / 6) as 0 | 1 | 2 | 3)
+        );
+      } else if (res === '15m' && !isMobile) {
+        setQuarterBlock('all');
+      }
+    },
+    [isMobile, timeframe]
+  );
 
   // Fetch prices and statistics
   useEffect(() => {
@@ -271,7 +295,7 @@ export const ElectricityPriceModal: React.FC<ElectricityPriceModalProps> = ({
 
     // 15-minute resolution (exact slot duration)
     const slotDurationMs = 15 * 60_000;
-    return inRange.map((p) => {
+    const mapped = inRange.map((p) => {
       const ts = p.start_time;
       const endTs = ts + slotDurationMs;
       const priceCents = p.price / 10;
@@ -289,7 +313,24 @@ export const ElectricityPriceModal: React.FC<ElectricityPriceModalProps> = ({
         isPast: endTs <= nowTs,
       };
     });
-  }, [prices, timeframe, effectiveResolution, classifyLevel]);
+
+    // When viewing a single day in 15-min chart mode with a 6-hour block selected, slice cleanly to 24 bars
+    if (
+      viewMode === 'chart' &&
+      (timeframe === 'today' || timeframe === 'tomorrow') &&
+      quarterBlock !== 'all'
+    ) {
+      const minH = quarterBlock * 6;
+      const maxH = minH + 6;
+      const sliced = mapped.filter((item) => {
+        const h = new Date(item.timestamp).getHours();
+        return h >= minH && h < maxH;
+      });
+      if (sliced.length > 0) return sliced;
+    }
+
+    return mapped;
+  }, [prices, timeframe, effectiveResolution, classifyLevel, viewMode, quarterBlock]);
 
   // Currently displayed item in the pinned inspector bar above the chart
   const activeItem = useMemo<PriceSlotItem | null>(() => {
@@ -301,12 +342,27 @@ export const ElectricityPriceModal: React.FC<ElectricityPriceModalProps> = ({
     return filteredData.find((d) => d.isCurrent) || filteredData[0];
   }, [filteredData, inspectedTs]);
 
-  // Horizontal scroll min-width on mobile when showing dense bar series (48h / 15m / 7d)
+  const activeIndex = useMemo(() => {
+    if (!activeItem) return -1;
+    return filteredData.findIndex((d) => d.timestamp === activeItem.timestamp);
+  }, [filteredData, activeItem]);
+
+  const stepInspected = useCallback(
+    (delta: number) => {
+      if (filteredData.length === 0) return;
+      const baseIdx = activeIndex >= 0 ? activeIndex : 0;
+      const nextIdx = Math.max(0, Math.min(filteredData.length - 1, baseIdx + delta));
+      setInspectedTs(filteredData[nextIdx].timestamp);
+    },
+    [filteredData, activeIndex]
+  );
+
+  // Horizontal scroll min-width on mobile ONLY when explicitly showing > 28 bars
   const chartMinWidth = useMemo(() => {
     if (!isMobile) return undefined;
-    if (filteredData.length <= 28) return undefined; // Fits comfortably on portrait phone without scrolling!
-    const pxPerBar = effectiveResolution === '15m' ? 7 : 12;
-    return Math.min(1400, Math.max(420, filteredData.length * pxPerBar));
+    if (filteredData.length <= 28) return undefined; // 24 bars (1h day OR 6h 15m block) fit natively without scroll!
+    const pxPerBar = effectiveResolution === '15m' ? 10 : 12;
+    return Math.min(1400, Math.max(460, filteredData.length * pxPerBar));
   }, [isMobile, filteredData.length, effectiveResolution]);
 
   // Keep Recharts tooltip cursor active while updating the pinned readout bar (never rendering an overlapping box)
@@ -517,7 +573,7 @@ export const ElectricityPriceModal: React.FC<ElectricityPriceModalProps> = ({
                       <button
                         key={res}
                         type="button"
-                        onClick={() => setResolution(res)}
+                        onClick={() => handleSelectResolution(res)}
                         style={{
                           padding: '3px 8px',
                           borderRadius: 6,
@@ -581,13 +637,62 @@ export const ElectricityPriceModal: React.FC<ElectricityPriceModalProps> = ({
               </div>
             </div>
 
+            {/* 15-min Time-Block Selector (keeps 24 fat tappable bars on mobile!) */}
+            {viewMode === 'chart' &&
+              effectiveResolution === '15m' &&
+              (timeframe === 'today' || timeframe === 'tomorrow') && (
+                <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', alignItems: 'center' }}>
+                  <span style={{ fontSize: 10.5, color: 'var(--text-muted)', marginRight: 2 }}>Jakso:</span>
+                  {(
+                    [
+                      { id: 0 as QuarterBlock, label: '00–06' },
+                      { id: 1 as QuarterBlock, label: '06–12' },
+                      { id: 2 as QuarterBlock, label: '12–18' },
+                      { id: 3 as QuarterBlock, label: '18–24' },
+                      { id: 'all' as QuarterBlock, label: 'Koko 24h' },
+                    ] as { id: QuarterBlock; label: string }[]
+                  ).map((blk) => {
+                    const active = quarterBlock === blk.id;
+                    return (
+                      <button
+                        key={String(blk.id)}
+                        type="button"
+                        onClick={() => setQuarterBlock(blk.id)}
+                        className={`btn btn-xs ${active ? 'btn-primary' : 'btn-secondary'}`}
+                        style={
+                          active
+                            ? {
+                                background: 'rgba(56, 189, 248, 0.22)',
+                                color: '#38bdf8',
+                                borderColor: 'rgba(56, 189, 248, 0.55)',
+                              }
+                            : undefined
+                        }
+                      >
+                        {blk.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
             {/* Pinned Non-Overlapping Inspector Readout Bar (replaces blocking hover tooltip!) */}
             {viewMode === 'chart' && activeItem && activeMeta && (
               <div
                 className="price-inspector-bar"
                 style={{ borderColor: `${activeMeta.color}55` }}
               >
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    aria-label="Edellinen jakso"
+                    disabled={activeIndex <= 0}
+                    onClick={() => stepInspected(-1)}
+                    className="btn btn-xs btn-secondary"
+                    style={{ padding: '2px 7px', minWidth: 26, opacity: activeIndex <= 0 ? 0.35 : 1 }}
+                  >
+                    ◀
+                  </button>
                   <span
                     style={{
                       width: 8,
@@ -630,7 +735,7 @@ export const ElectricityPriceModal: React.FC<ElectricityPriceModalProps> = ({
                   </span>
                 </div>
 
-                <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, marginLeft: 'auto', flexWrap: 'wrap' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginLeft: 'auto', flexWrap: 'wrap' }}>
                   <span style={{ fontSize: isMobile ? 17 : 19, fontWeight: 800, color: activeMeta.color }}>
                     {activeItem.priceCents.toFixed(2)}{' '}
                     <span style={{ fontSize: 11, fontWeight: 500, color: 'var(--text-muted)' }}>snt/kWh</span>
@@ -640,6 +745,20 @@ export const ElectricityPriceModal: React.FC<ElectricityPriceModalProps> = ({
                       (15 min: {activeItem.minCents.toFixed(1)}–{activeItem.maxCents.toFixed(1)})
                     </span>
                   )}
+                  <button
+                    type="button"
+                    aria-label="Seuraava jakso"
+                    disabled={activeIndex < 0 || activeIndex >= filteredData.length - 1}
+                    onClick={() => stepInspected(1)}
+                    className="btn btn-xs btn-secondary"
+                    style={{
+                      padding: '2px 7px',
+                      minWidth: 26,
+                      opacity: activeIndex < 0 || activeIndex >= filteredData.length - 1 ? 0.35 : 1,
+                    }}
+                  >
+                    ▶
+                  </button>
                 </div>
               </div>
             )}
@@ -704,6 +823,9 @@ export const ElectricityPriceModal: React.FC<ElectricityPriceModalProps> = ({
                           tickFormatter={(ts) => {
                             const d = new Date(ts);
                             if (timeframe === '7d') return `${d.getDate()}.${d.getMonth() + 1}.`;
+                            if (effectiveResolution === '15m' && quarterBlock !== 'all') {
+                              return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+                            }
                             return `${pad2(d.getHours())}:00`;
                           }}
                           minTickGap={isMobile ? 22 : 28}
@@ -740,8 +862,12 @@ export const ElectricityPriceModal: React.FC<ElectricityPriceModalProps> = ({
                         )}
                         <Bar
                           dataKey="priceCents"
-                          radius={effectiveResolution === '15m' ? [2, 2, 0, 0] : [4, 4, 0, 0]}
+                          radius={effectiveResolution === '15m' && quarterBlock === 'all' ? [2, 2, 0, 0] : [4, 4, 0, 0]}
                           isAnimationActive={false}
+                          onClick={(barData: any) => {
+                            const ts = barData?.timestamp ?? barData?.payload?.timestamp;
+                            if (typeof ts === 'number') setInspectedTs(ts);
+                          }}
                         >
                           {filteredData.map((entry) => {
                             const meta = getLevelMeta(entry.level);

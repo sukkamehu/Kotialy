@@ -99,24 +99,99 @@ function pruneOldPrices() {
   dbModule.db.exec(`DELETE FROM nordpool_prices WHERE start_time < ${cutoff}`);
 }
 
+function getHelsinkiClock() {
+  const parts = {};
+  for (const p of new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Europe/Helsinki',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).formatToParts(new Date())) {
+    parts[p.type] = p.value;
+  }
+  const hour = parseInt(parts.hour, 10) || 0;
+  const minute = parseInt(parts.minute, 10) || 0;
+  return { hour, minute, minutesOfDay: hour * 60 + minute };
+}
+
+function hasTomorrowPricesInDb() {
+  if (!dbModule || !dbModule.db) return false;
+  const tomorrowStart = new Date();
+  tomorrowStart.setHours(24, 0, 0, 0);
+  const tomorrowEnd = new Date(tomorrowStart.getTime() + 24 * 3600_000);
+  const rows = getPrices(tomorrowStart.getTime(), tomorrowEnd.getTime());
+  return rows.length >= 88;
+}
+
+async function fetchDayFromSahkotinFallback(date) {
+  const start = new Date(date.getFullYear(), date.getMonth(), date.getDate(), 0, 0, 0, 0);
+  const end = new Date(start.getTime() + 24 * 3600_000 - 1000);
+  const url = `https://sahkotin.fi/prices?quarter&fix&start=${encodeURIComponent(start.toISOString())}&end=${encodeURIComponent(end.toISOString())}`;
+  const res = await fetchJson(url);
+  if (!res || !Array.isArray(res.prices)) return [];
+  const entries = [];
+  for (const item of res.prices) {
+    const startTs = new Date(item.date).getTime();
+    if (!isFinite(startTs) || typeof item.value !== 'number') continue;
+    entries.push({
+      start_time: startTs,
+      end_time: startTs + RESOLUTION * 60_000,
+      price: item.value, // EUR/MWh (VAT 0%)
+      area: AREA,
+      currency: CURRENCY,
+      resolution: RESOLUTION,
+    });
+  }
+  return entries;
+}
+
 async function fetchAndStore() {
   try {
+    const hadTomorrowBefore = hasTomorrowPricesInDb();
     const today = new Date();
     const tomorrow = new Date(today);
     tomorrow.setDate(today.getDate() + 1);
 
     const todayResponse = await fetchDay(today);
-    const tomorrowResponse = await fetchDay(tomorrow).catch((err) => {
-      warn('Tomorrow fetch failed:', err.message);
-      return null;
-    });
+    let tomorrowEntries = [];
+    try {
+      const tomorrowResponse = await fetchDay(tomorrow);
+      tomorrowEntries = parseEntries(tomorrowResponse);
+    } catch (err) {
+      warn('Tomorrow Nord Pool fetch failed:', err.message);
+    }
 
-    const entries = [...parseEntries(todayResponse)];
-    if (tomorrowResponse) entries.push(...parseEntries(tomorrowResponse));
+    // Automatic fallback to sahkotin.fi if Nord Pool returned empty/error during afternoon publication
+    if (tomorrowEntries.length < 88) {
+      const clock = getHelsinkiClock();
+      if (clock.minutesOfDay >= 13 * 60 + 50) {
+        try {
+          const fb = await fetchDayFromSahkotinFallback(tomorrow);
+          if (fb.length >= 88) {
+            log(`Tomorrow prices fetched via sahkotin.fi fallback (${fb.length} slots)`);
+            tomorrowEntries = fb;
+          }
+        } catch (fbErr) {
+          warn('Tomorrow sahkotin.fi fallback failed:', fbErr.message);
+        }
+      }
+    }
+
+    const entries = [...parseEntries(todayResponse), ...tomorrowEntries];
 
     const inserted = upsertPrices(entries);
     pruneOldPrices();
-    log(`Stored ${inserted} price entries`);
+    const hasTomorrowNow = hasTomorrowPricesInDb();
+    log(`Stored ${inserted} price entries (tomorrow available: ${hasTomorrowNow})`);
+
+    if (!hadTomorrowBefore && hasTomorrowNow && typeof onTomorrowPublishedCb === 'function') {
+      log('⚡ Tomorrow 15-min spot prices just published — triggering optimizers immediately!');
+      try {
+        onTomorrowPublishedCb();
+      } catch (cbErr) {
+        warn('onTomorrowPublished callback error:', cbErr.message);
+      }
+    }
     return entries;
   } catch (err) {
     warn('Fetch failed:', err.message);
@@ -188,8 +263,33 @@ function findCheapestWindow(hours, from, to, priceModifierFn = null) {
   return best;
 }
 
-function startScheduler(intervalMs = 60 * 60 * 1000) {
+let onTomorrowPublishedCb = null;
+let fastPollTimer = null;
+
+function startScheduler(intervalMs = 60 * 60 * 1000, onTomorrowPublished = null) {
+  onTomorrowPublishedCb = onTomorrowPublished;
   fetchAndStore().catch(() => {});
+
+  // Smart fast-poller: Nord Pool publishes next-day FI 15-min prices around 13:45-13:55 EET.
+  // Poll every 2 minutes between 13:42 and 14:40 (and every 10 min until 18:00) until tomorrow lands!
+  if (fastPollTimer) clearInterval(fastPollTimer);
+  let lastFastAttemptMs = 0;
+  fastPollTimer = setInterval(() => {
+    const clock = getHelsinkiClock();
+    const now = Date.now();
+    if (hasTomorrowPricesInDb()) return;
+
+    const inPrimaryWindow = clock.minutesOfDay >= 13 * 60 + 42 && clock.minutesOfDay <= 14 * 60 + 40;
+    const inRetryWindow = clock.minutesOfDay > 14 * 60 + 40 && clock.minutesOfDay <= 18 * 60;
+    const minIntervalMs = inPrimaryWindow ? 2 * 60_000 : inRetryWindow ? 10 * 60_000 : null;
+
+    if (minIntervalMs !== null && now - lastFastAttemptMs >= minIntervalMs) {
+      lastFastAttemptMs = now;
+      log(`Fast-polling for tomorrow's prices (${String(clock.hour).padStart(2, '0')}:${String(clock.minute).padStart(2, '0')} EET)...`);
+      fetchAndStore().catch(() => {});
+    }
+  }, 60_000);
+
   return setInterval(() => fetchAndStore().catch(() => {}), intervalMs);
 }
 
@@ -200,5 +300,6 @@ module.exports = {
   getCurrentPrice,
   getStats,
   findCheapestWindow,
+  hasTomorrowPricesInDb,
   startScheduler,
 };

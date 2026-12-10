@@ -576,18 +576,26 @@ function getProfitSummary() {
   const effectiveAcOutCostCentsKwh =
     avgDcCostCentsKwh != null ? round(avgDcCostCentsKwh / effDisForBreakeven, 2) : null;
 
-  // ROI & projection metrics
+  // ROI & projection metrics — based on realized daily average over all operational days since production start
   const { investmentEur } = getInvestmentConfig();
   const activeRealizedDays = daily.filter(
     (r) => r.samples_count > 0 && (r.self_consume_kwh > 0.5 || r.feed_in_kwh > 0.5)
   );
+  // Count calendar days from the first production discharge day up to today (includes quiet HOLD/charge days!)
+  const firstProdDate = activeRealizedDays.length > 0 ? activeRealizedDays[0].date : null;
+  let operationalDays = 0;
+  if (firstProdDate) {
+    const startMs = getDayBounds(firstProdDate).start;
+    const todayStartMs = getDayBounds(todayStr).start;
+    operationalDays = Math.max(1, Math.round((todayStartMs - startMs) / 86400000) + 1);
+  }
+
   let estimatedDailyProfitEur = 0;
   let projectionSource = 'forecast';
 
-  if (activeRealizedDays.length >= 3) {
-    const realizedAvg =
-      activeRealizedDays.reduce((a, r) => a + r.net_profit_eur, 0) / activeRealizedDays.length;
-    estimatedDailyProfitEur = round(realizedAvg, 2);
+  if (operationalDays >= 1 && allTime.net_profit_eur > 0) {
+    // True realized daily average across all operational days (discharge days + quiet hold/charge days)
+    estimatedDailyProfitEur = round(allTime.net_profit_eur / operationalDays, 2);
     projectionSource = 'realized';
   } else if (optPlan && optPlan.horizonHours >= 12) {
     estimatedDailyProfitEur = round(
@@ -632,6 +640,7 @@ function getProfitSummary() {
       paybackYears,
       projectionSource,
       activeRealizedDays: activeRealizedDays.length,
+      operationalDays,
     },
     pricing: {
       capacityKwh,

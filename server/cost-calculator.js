@@ -402,16 +402,24 @@ function getCombinedSavingsSummary() {
   const allVictron = round2(victron.allTime?.net_profit_eur);
   const allTotal = round2(allVilp + allVictron);
 
-  // Estimate annualized combined savings rate
+  // Estimate annualized combined savings rate from realized daily averages
   const vilpActiveDays = vilpAllRow.days_count || 0;
+  const vilpDailyAvgEur = vilpActiveDays > 0 ? round2(allVilp / vilpActiveDays) : null;
   const estAnnualVilpEur =
-    vilpActiveDays >= 14
+    vilpActiveDays >= 7 && allVilp > 0
       ? Math.round((allVilp / vilpActiveDays) * 365)
-      : 2450; // Panasonic 12kW T-CAP + APC realistic baseline
-  const estAnnualVictronEur =
-    victron.investment.activeRealizedDays >= 7 && victron.investment.estimatedAnnualProfitEur > 0
-      ? victron.investment.estimatedAnnualProfitEur
-      : 750; // 32.2 kWh Victron 16A realistic baseline
+      : 2450; // Panasonic 12kW T-CAP + APC fallback only if <7 days
+
+  const victronOperationalDays = victron.investment.operationalDays || 0;
+  const victronDailyAvgEur =
+    victronOperationalDays >= 1 && victron.investment.estimatedDailyProfitEur > 0
+      ? victron.investment.estimatedDailyProfitEur
+      : null;
+  const hasRealizedVictron =
+    victronOperationalDays >= 1 && victron.investment.estimatedAnnualProfitEur > 0;
+  const estAnnualVictronEur = hasRealizedVictron
+    ? victron.investment.estimatedAnnualProfitEur
+    : 750; // Fallback only before first active discharge day
 
   const estimatedAnnualSavingsEur = estAnnualVilpEur + estAnnualVictronEur;
   const recoveredPct =
@@ -467,9 +475,11 @@ function getCombinedSavingsSummary() {
       estimatedAnnualSavingsEur,
       paybackYears,
       sipoPct,
-      vilpProjectionSource: vilpActiveDays >= 14 ? 'realized' : 'model',
-      victronProjectionSource:
-        victron.investment.activeRealizedDays >= 7 ? 'realized' : 'model',
+      vilpProjectionSource: vilpActiveDays >= 7 && allVilp > 0 ? 'realized' : 'model',
+      victronProjectionSource: hasRealizedVictron ? 'realized' : 'model',
+      vilpDailyAvgEur,
+      victronDailyAvgEur,
+      victronOperationalDays,
       projection20y: {
         grossEur: gross20yEur,
         netAfterInitialEur: net20yAfterInitialEur,

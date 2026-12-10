@@ -192,7 +192,14 @@ rtl433Client.init(wsBroadcast);
 victronClient.init(wsBroadcast);
 victronVrmClient.start();
 nordpoolClient.setDb(require('./db'));
-nordpoolClient.startScheduler();
+nordpoolClient.startScheduler(60 * 60 * 1000, () => {
+  try {
+    victronEssOptimizer.evaluate();
+  } catch {}
+  try {
+    apcService.evaluate();
+  } catch {}
+});
 weatherClient.setDb(require('./db'));
 weatherClient.startScheduler();
 victronEssOptimizer.start(wsBroadcast);

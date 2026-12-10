@@ -57,6 +57,9 @@ interface CombinedSavingsData {
     sipoPct: number | null;
     vilpProjectionSource: 'realized' | 'model' | string;
     victronProjectionSource: 'realized' | 'model' | string;
+    vilpDailyAvgEur?: number | null;
+    victronDailyAvgEur?: number | null;
+    victronOperationalDays?: number;
     projection20y: {
       grossEur: number;
       netAfterInitialEur: number;
@@ -333,7 +336,15 @@ export const CombinedSavingsCard: React.FC<{ readOnly?: boolean }> = ({ readOnly
           </div>
           <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, marginTop: 8, fontSize: 11.5, color: 'var(--text-muted)' }}>
             <span>
-              Vuosiarvio: 🔥 VILP ~{fmtEur(inv.estAnnualVilpEur, 0)} ({inv.vilpProjectionSource === 'realized' ? 'toteutunut' : 'malli'}) + 🔋 Akku ~{fmtEur(inv.estAnnualVictronEur, 0)} ({inv.victronProjectionSource === 'realized' ? 'toteutunut' : 'malli'})
+              Vuosiarvio: 🔥 VILP ~{fmtEur(inv.estAnnualVilpEur, 0)} (
+              {inv.vilpProjectionSource === 'realized' && inv.vilpDailyAvgEur != null
+                ? `ka. ${fmtEur(inv.vilpDailyAvgEur, 2)}/pv`
+                : 'malli'}
+              ) + 🔋 Akku ~{fmtEur(inv.estAnnualVictronEur, 0)} (
+              {inv.victronProjectionSource === 'realized' && inv.victronDailyAvgEur != null
+                ? `ka. ${fmtEur(inv.victronDailyAvgEur, 2)}/pv · ${inv.victronOperationalDays ?? 1} pv`
+                : 'malli'}
+              )
             </span>
             <span>
               20 v netto sis. {fmtEur(inv.projection20y.lifecycleReserveEur, 0)} elinkaari-/huoltovaran (ilman uusintoja +{fmtEur(inv.projection20y.netAfterInitialEur, 0)})
