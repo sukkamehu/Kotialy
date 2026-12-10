@@ -22,7 +22,7 @@ const DEFAULT_CONFIG = {
   enabled: true,
   allowGridFeedIn: true,
   preferNightCharging: true,
-  minSocPct: 15,
+  minSocPct: 10,
   targetChargeSocPct: 95,
   autoBalanceEnabled: true, // Periodically charge LiFePO4 to 100% during cheapest night for BMS calibration & cell balancing
   autoBalanceIntervalDays: 14,
@@ -30,9 +30,9 @@ const DEFAULT_CONFIG = {
   maxDischargePowerW: 4000,
   maxFeedInPowerW: 3500,
   roundTripEfficiency: 0.85,
-  batteryWearCentsKwh: 2.0,
+  batteryWearCentsKwh: 1.2,
   sellFeeCentsKwh: 0.25,
-  minDischargeSpotCents: 7.5, // Minimum VAT-inc spot price (snt/kWh) before discharging battery for self-consumption
+  minDischargeSpotCents: 5.5, // Minimum VAT-inc spot price (snt/kWh) before discharging battery for self-consumption
   minFeedInSpotCents: 12.0, // Minimum VAT-0 spot price (snt/kWh) before exporting to grid
   nightStartHour: 22,
   nightEndHour: 7,
