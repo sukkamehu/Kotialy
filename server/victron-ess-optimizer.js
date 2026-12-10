@@ -26,13 +26,13 @@ const DEFAULT_CONFIG = {
   targetChargeSocPct: 95,
   autoBalanceEnabled: true, // Periodically charge LiFePO4 to 100% during cheapest night for BMS calibration & cell balancing
   autoBalanceIntervalDays: 14,
-  maxChargePowerW: 3500,
+  maxChargePowerW: 3700,
   maxDischargePowerW: 4000,
   maxFeedInPowerW: 3500,
   roundTripEfficiency: 0.85,
-  batteryWearCentsKwh: 2.0,
+  batteryWearCentsKwh: 1.0,
   sellFeeCentsKwh: 0.25,
-  minDischargeSpotCents: 6.0, // Minimum VAT-inc spot price (snt/kWh) before discharging battery for self-consumption
+  minDischargeSpotCents: 4.5, // Minimum VAT-inc spot price (snt/kWh) before discharging battery for self-consumption
   minFeedInSpotCents: 12.0, // Minimum VAT-0 spot price (snt/kWh) before exporting to grid
   nightStartHour: 22,
   nightEndHour: 7,
@@ -247,7 +247,8 @@ function buildEssPayloadForAction(action, powerW, cfg, hw) {
         hub4Mode: 1,
         batteryLifeState: 10,
         minSocLimit: targetSoc,
-        maxChargePower: Math.round(Math.min(powerW || hw.effectiveMaxChargeW, hw.effectiveMaxChargeW)),
+        // Always charge at full configured hardware limit during CHARGE hours; minSocLimit stops cleanly at targetSoc
+        maxChargePower: Math.round(hw.effectiveMaxChargeW),
         maxDischargePower: 0,
         maxFeedInPower: safeFeedInCapW,
         preventFeedback: 0,
@@ -466,18 +467,52 @@ function computePlan() {
   const etaDis = Math.sqrt(cfg.roundTripEfficiency);
   const halfWear = cfg.batteryWearCentsKwh / 2;
   const maxChargeKw = hw.effectiveMaxChargeW / 1000;
+  // Account for sustained multi-hour MultiPlus-II charger thermal derating (~3.15 kW DC/phase on 48/5000/70)
+  // so Bellman allocates enough cheap night hours to actually reach targetSoc before 07:00
+  const sustainedMaxChargeDcKw = Math.min(maxChargeKw * 0.89, 3.15 * hw.phases);
   const maxDischargeKw = hw.effectiveMaxDischargeW / 1000;
   const maxFeedInKw = hw.effectiveMaxFeedInW / 1000;
   const nightBonusCents = cfg.preferNightCharging ? 0.35 : 0;
 
-  // Estimate replacement value of stored energy at the end of the horizon (terminal condition)
-  // Uses average of cheapest 25% of buy prices in horizon so battery doesn't dump charge cheaply at horizon end
+  // Estimate replacement value of stored energy at the end of the horizon (terminal condition).
+  // When tomorrow's night prices are NOT yet published (before ~14:00), horizon slots only contain
+  // daytime prices which would inflate terminal value and block profitable daytime discharging.
+  // Anchor terminal value to actual battery inventory DC cost / prior night tariff in that case!
   const sortedBuyPrices = [...slotsInput].map((s) => s.buyPriceCents).sort((a, b) => a - b);
   const cheapCount = Math.max(1, Math.ceil(sortedBuyPrices.length * 0.25));
   const avgCheapBuyCents =
     sortedBuyPrices.slice(0, cheapCount).reduce((a, b) => a + b, 0) / cheapCount;
-  // Terminal value per kWh stored in battery (snt/kWh)
-  const terminalEnergyValueCents = avgCheapBuyCents / etaCh + halfWear;
+  let terminalEnergyValueCents = avgCheapBuyCents / etaCh + halfWear;
+
+  if (!hasTomorrowPrices) {
+    let referenceDcCostCents = null;
+    try {
+      // 1. Prefer actual measured DC unit cost of energy currently stored in battery
+      const recentProfits = db.getVictronDailyProfits ? db.getVictronDailyProfits(3) : [];
+      for (const row of recentProfits) {
+        if (row.inv_avg_cents_kwh != null && row.inv_avg_cents_kwh > 0) {
+          referenceDcCostCents = Number(row.inv_avg_cents_kwh);
+          break;
+        }
+      }
+      // 2. Fallback: prior night's Nord Pool buy tariff (22:00..07:00 before current hour)
+      if (referenceDcCostCents === null) {
+        const pastPrices = nordpoolClient.getPrices(currentHourStart - 12 * 3600000, currentHourStart);
+        const pastNight = pastPrices.filter((p) => isNightHour(new Date(p.start_time).getHours(), cfg));
+        if (pastNight.length > 0) {
+          const avgPastNightBuy =
+            pastNight.reduce((acc, p) => acc + computeTariffPrices(p.price / 10, p.start_time, costSettings, cfg).buyPriceCents, 0) /
+            pastNight.length;
+          referenceDcCostCents = avgPastNightBuy / etaCh;
+        }
+      }
+    } catch {
+      // ignore fallback errors
+    }
+    if (referenceDcCostCents !== null && isFinite(referenceDcCostCents)) {
+      terminalEnergyValueCents = Math.min(terminalEnergyValueCents, referenceDcCostCents + halfWear);
+    }
+  }
 
   // dp[t][i] = minimum net cost (cents) from hour t to T starting at socGrid[i]
   const dp = Array.from({ length: T + 1 }, () => new Float64Array(S).fill(Infinity));
@@ -533,9 +568,10 @@ function computePlan() {
             };
           }
         } else if (deltaSoc > 0) {
-          // Action: CHARGE from grid
+          // Action: CHARGE from grid (bounded by realistic sustained multi-hour DC charge rate)
+          if (deltaBattKwh > sustainedMaxChargeDcKw + 0.05) continue;
           const chargeAcKwh = deltaBattKwh / etaCh;
-          if (chargeAcKwh > maxChargeKw + 0.05) continue;
+          if (chargeAcKwh > maxChargeKw * 1.15 + 0.05) continue;
 
           // Objective includes real cost + wear + gentle night tie-breaker (only on charged energy, never house load)
           const optStepCost = loadKwh * buyC + chargeAcKwh * chargeEffectiveBuyC + deltaBattKwh * halfWear;
