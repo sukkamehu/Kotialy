@@ -30,9 +30,9 @@ const DEFAULT_CONFIG = {
   maxDischargePowerW: 4000,
   maxFeedInPowerW: 3500,
   roundTripEfficiency: 0.85,
-  batteryWearCentsKwh: 1.0,
+  batteryWearCentsKwh: 2.0,
   sellFeeCentsKwh: 0.25,
-  minDischargeSpotCents: 4.5, // Minimum VAT-inc spot price (snt/kWh) before discharging battery for self-consumption
+  minDischargeSpotCents: 7.5, // Minimum VAT-inc spot price (snt/kWh) before discharging battery for self-consumption
   minFeedInSpotCents: 12.0, // Minimum VAT-0 spot price (snt/kWh) before exporting to grid
   nightStartHour: 22,
   nightEndHour: 7,
@@ -510,7 +510,13 @@ function computePlan() {
       // ignore fallback errors
     }
     if (referenceDcCostCents !== null && isFinite(referenceDcCostCents)) {
-      terminalEnergyValueCents = Math.min(terminalEnergyValueCents, referenceDcCostCents + halfWear);
+      // Add +2.5 snt/kWh option-value uncertainty buffer while tomorrow's night prices are still unknown
+      // (before ~14:00), capped strictly below horizon charge cost so it preserves existing charge
+      // during cheap/flat mornings without ever triggering speculative charging.
+      const UNKNOWN_TOMORROW_OPTION_BUFFER_CENTS = 2.5;
+      const noSpeculativeChargeCap = avgCheapBuyCents / etaCh - 0.2;
+      const bufferedRefVal = referenceDcCostCents + halfWear + UNKNOWN_TOMORROW_OPTION_BUFFER_CENTS;
+      terminalEnergyValueCents = Math.min(terminalEnergyValueCents, noSpeculativeChargeCap, bufferedRefVal);
     }
   }
 
