@@ -786,7 +786,13 @@ function writeEssControl(params = {}, options = {}) {
   if (params.batteryLifeState !== undefined) {
     const bls = parseInt(params.batteryLifeState, 10);
     if (!isNaN(bls) && bls >= 0 && bls <= 12) {
-      pub('settings', '0', 'Settings/CGwacs/BatteryLife/State', bls);
+      // States 10, 11 (Discharged) and 12 (Sustain) are all sub-states of "Optimized without BatteryLife".
+      // Skip re-writing 10 if Venus OS is already in 10/11/12 to avoid fighting its internal state machine.
+      const currentBls = getNum('settings', '0', 'Settings/CGwacs/BatteryLife/State');
+      const alreadyOptimizedNoBL = onlyChanged && bls === 10 && currentBls !== null && currentBls >= 10 && currentBls <= 12;
+      if (!alreadyOptimizedNoBL) {
+        pub('settings', '0', 'Settings/CGwacs/BatteryLife/State', bls);
+      }
     }
   }
   if (params.minSocLimit !== undefined) {

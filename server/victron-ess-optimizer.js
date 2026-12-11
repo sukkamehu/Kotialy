@@ -245,9 +245,11 @@ function buildEssPayloadForAction(action, powerW, cfg, hw) {
     case 'CHARGE':
       return {
         hub4Mode: 1,
-        batteryLifeState: 10,
+        // State 9 = "Keep batteries charged": forces clean grid charging all the way to targetSoc (95% / 100%)
+        // without ESS Optimized's built-in 4-5% MinSoC hysteresis (which otherwise stalls at ~91% for 95% target).
+        // Kotiäly's SoC cutoff immediately returns to State 10 (HOLD) once targetSoc is reached.
+        batteryLifeState: 9,
         minSocLimit: targetSoc,
-        // Always charge at full configured hardware limit during CHARGE hours; minSocLimit stops cleanly at targetSoc
         maxChargePower: Math.round(hw.effectiveMaxChargeW),
         maxDischargePower: 0,
         maxFeedInPower: safeFeedInCapW,
