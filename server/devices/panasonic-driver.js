@@ -75,33 +75,49 @@ class PanasonicDriver {
     let restSetback = rawRestSetback;
 
     if (outdoorTemp != null) {
-      // Rossipohja / puurakenne (matala lämpökapasiteetti):
-      // Kylmällä säällä pitkät lepojaksot ja syvät pudotukset jäähdyttävät lattian liikaa.
+      // Rossipohja / puurakenne (matala lämpökapasiteetti) + 12 kW T-CAP katkokäynnin esto:
+      // Kylmällä säällä pitkät lepojaksot jäähdyttävät lattian liikaa, mutta nollakelissä ja
+      // plussakeleillä riittävä lepopudotus (-2...-3°C) tarvitaan pitämään kompressori oikeasti levossa.
       if (outdoorTemp <= -3) {
-        // Pakkanen (<= -3°C): Ei lepopudotusta (0°C), erittäin lyhyt lepo (15 min)
+        // Pakkanen (<= -3°C): Ei lepopudotusta (0°C), lyhyt lepo (15 min)
         minRestMin = Math.min(rawMinRest, 15);
         restSetback = Math.max(rawRestSetback, 0.0);
-      } else if (outdoorTemp <= 3) {
-        // Nollakeli / viileä (-3...+3°C): Hyvin loiva pudotus (max -1°C), lepo max 25 min
+      } else if (outdoorTemp < 0) {
+        // Pikkupakkanen (-3...0°C): Maltillinen pudotus (-2°C), lepo max 25 min
         minRestMin = Math.min(rawMinRest, 25);
-        restSetback = Math.max(rawRestSetback, -1.0);
-      } else if (outdoorTemp <= 7) {
-        // Syyssää / viileä (+3...+7°C): Maltillinen pudotus (max -2°C), lepo max 45 min
-        minRestMin = Math.min(rawMinRest, 45);
         restSetback = Math.max(rawRestSetback, -2.0);
+      } else if (outdoorTemp <= 3) {
+        // Lauha nollakeli (0...+3°C): -2.5°C pudotus estää 15 min pätkäkäynnin, lepo 30 min
+        minRestMin = Math.min(rawMinRest, 30);
+        restSetback = Math.min(rawRestSetback, -2.5);
+      } else {
+        // Plussakeli (> +3°C): -3°C pudotus ja 45-60 min lepo minimoivat käynnistykset
+        minRestMin = outdoorTemp <= 7 ? Math.min(rawMinRest, 45) : rawMinRest;
+        restSetback = Math.min(rawRestSetback, -3.0);
       }
     }
 
-    // Jos sähkö on halpaa (BOOST), tavoitellaan lämpövarausta (esim. +1.5°C) eikä sallita lepopudotusta
+    // Jos sähkö on halpaa (BOOST), tavoitellaan lämpövarausta — mutta plussakeleillä (>= 0°C)
+    // säilytetään silti -2°C / 25 min lepojakso, ettei kompressori tee 45-50 käynnistystä/vrk!
     const boostDelta = directive === 'BOOST' ? (settings.indoor_boost_delta_c ?? 1.5) : 0;
     const targetIndoor = (settings.indoor_target_temp_c ?? 21.3) + boostDelta;
     if (directive === 'BOOST') {
-      restSetback = Math.max(0.0, restSetback);
-      minRestMin = Math.min(minRestMin, 15);
+      if (outdoorTemp != null && outdoorTemp >= 0) {
+        restSetback = Math.min(restSetback, -2.0);
+        minRestMin = Math.min(minRestMin, 25);
+      } else {
+        restSetback = Math.max(0.0, restSetback);
+        minRestMin = Math.min(minRestMin, 15);
+      }
     } else if (settings.indoor_feedback_enabled !== false && indoorTemp != null && indoorTemp < targetIndoor - 0.3) {
-      // Jos sisälämpötila on tavoitetta matalampi, ei sallita negatiivista lepopudotusta
-      restSetback = Math.max(0.0, restSetback);
-      minRestMin = Math.min(minRestMin, 20);
+      // Jos sisälämpötila on tavoitetta matalampi, lievennetään pudotusta (plussakelillä silti -1.5°C katkokäynnin estoksi)
+      if (outdoorTemp != null && outdoorTemp >= 0) {
+        restSetback = Math.max(-1.5, restSetback);
+        minRestMin = Math.min(minRestMin, 25);
+      } else {
+        restSetback = Math.max(0.0, restSetback);
+        minRestMin = Math.min(minRestMin, 20);
+      }
     }
 
     return { minRestMin, restSetback, chargeBoost, maxRunMin };
