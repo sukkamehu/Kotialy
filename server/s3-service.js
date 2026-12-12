@@ -166,31 +166,36 @@ class S3Service {
 
     const { execFileSync } = require('child_process');
     const os = require('os');
-    const tmpArchive = path.join(os.tmpdir(), `kotialy-config-${Date.now()}.tar.gz`);
+    const stamp = Date.now();
+    const stageDir = path.join(os.tmpdir(), `kotialy-config-stage-${stamp}`);
+    const tmpArchive = path.join(os.tmpdir(), `kotialy-config-${stamp}.tar.gz`);
 
+    const dbDir = path.dirname(process.env.DB_PATH || path.join(__dirname, 'data', 'kotialy.db'));
     const candidates = [
-      { label: '.env', cwd: '/app/backup-sources', entry: '.env' },
-      { label: 'tuya_keys.json', cwd: path.dirname(process.env.DB_PATH || path.join(__dirname, 'data', 'kotialy.db')), entry: 'tuya_keys.json' },
-      { label: 'zigbee2mqtt', cwd: '/app/backup-sources', entry: 'zigbee2mqtt' },
-      { label: 'openvpn', cwd: '/app/backup-sources', entry: 'openvpn' },
+      { label: '.env', src: '/app/backup-sources/.env', dest: '.env' },
+      { label: 'tuya_keys.json', src: path.join(dbDir, 'tuya_keys.json'), dest: 'tuya_keys.json' },
+      { label: 'zigbee2mqtt', src: '/app/backup-sources/zigbee2mqtt', dest: 'zigbee2mqtt' },
+      { label: 'openvpn', src: '/app/backup-sources/openvpn', dest: 'openvpn' },
     ];
 
-    const tarArgs = ['-czf', tmpArchive, '--exclude=zigbee2mqtt/log', '--exclude=zigbee2mqtt/log/*'];
     const included = [];
-    for (const c of candidates) {
-      const fullPath = path.join(c.cwd, c.entry);
-      if (fs.existsSync(fullPath)) {
-        tarArgs.push('-C', c.cwd, c.entry);
+    try {
+      fs.mkdirSync(stageDir, { recursive: true });
+      for (const c of candidates) {
+        if (!fs.existsSync(c.src)) continue;
+        const dst = path.join(stageDir, c.dest);
+        fs.cpSync(c.src, dst, {
+          recursive: true,
+          filter: (srcPath) => !srcPath.includes(`${path.sep}log${path.sep}`) && !srcPath.endsWith(`${path.sep}log`),
+        });
         included.push(c.label);
       }
-    }
 
-    if (included.length === 0) {
-      return { success: false, error: 'No config sources found to archive' };
-    }
+      if (included.length === 0) {
+        return { success: false, error: 'No config sources found to archive' };
+      }
 
-    try {
-      execFileSync('tar', tarArgs, { stdio: 'pipe', timeout: 30_000 });
+      execFileSync('tar', ['-czf', tmpArchive, '-C', stageDir, '.'], { stdio: 'pipe', timeout: 30_000 });
       const bundleBuffer = fs.readFileSync(tmpArchive);
 
       const latestRelKey = 'backups/kotialy-config-latest.tar.gz';
@@ -224,6 +229,7 @@ class S3Service {
     } finally {
       try {
         if (fs.existsSync(tmpArchive)) fs.unlinkSync(tmpArchive);
+        if (fs.existsSync(stageDir)) fs.rmSync(stageDir, { recursive: true, force: true });
       } catch { }
     }
   }
