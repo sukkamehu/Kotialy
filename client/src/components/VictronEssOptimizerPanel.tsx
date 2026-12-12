@@ -68,7 +68,8 @@ export const VictronEssOptimizerPanel: React.FC<VictronEssOptimizerPanelProps> =
   const { plan, loading, saving, error, updateOptimizerSettings, recompute, setManualOverride, clearEmergencyLock } = useVictronOptimizer();
   const [showConfig, setShowConfig] = useState(false);
   const [viewMode, setViewMode] = useState<'chart' | 'table'>('chart');
-  const [selectedIdx, setSelectedIdx] = useState<number>(0);
+  const [pinnedIdx, setPinnedIdx] = useState<number>(0);
+  const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
   const [overrideDurationMin, setOverrideDurationMin] = useState<number>(15);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
@@ -137,13 +138,22 @@ export const VictronEssOptimizerPanel: React.FC<VictronEssOptimizerPanelProps> =
     });
   }, [plan?.slots]);
 
+  const displayIdx = hoveredIdx !== null ? hoveredIdx : pinnedIdx;
+
   const activeSlot: VictronOptimizerSlot | null = useMemo(() => {
     if (!plan?.slots || plan.slots.length === 0) return null;
-    if (selectedIdx >= 0 && selectedIdx < plan.slots.length) {
-      return plan.slots[selectedIdx];
+    if (displayIdx >= 0 && displayIdx < plan.slots.length) {
+      return plan.slots[displayIdx];
     }
     return plan.slots[0];
-  }, [plan?.slots, selectedIdx]);
+  }, [plan?.slots, displayIdx]);
+
+  const parseChartIdx = (raw: unknown): number | null => {
+    if (raw === null || raw === undefined || raw === '') return null;
+    const n = Number(raw);
+    if (!Number.isInteger(n) || n < 0 || n >= chartData.length) return null;
+    return n;
+  };
 
   const handleSaveConfig = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -996,22 +1006,23 @@ export const VictronEssOptimizerPanel: React.FC<VictronEssOptimizerPanelProps> =
               )}
 
               {/* Composed Chart: Colored Price Bars + Projected SoC Line */}
-              <div style={{ width: '100%', height: 280 }}>
+              <div style={{ width: '100%', height: 280, outline: 'none', userSelect: 'none' }}>
                 <ResponsiveContainer width="100%" height="100%">
                   <ComposedChart
                     data={chartData}
                     margin={{ top: 10, right: 6, left: -12, bottom: 4 }}
+                    accessibilityLayer={false}
                     onMouseMove={(state: any) => {
-                      if (state && typeof state.activeTooltipIndex === 'number') {
-                        setSelectedIdx(state.activeTooltipIndex);
-                      }
+                      const idx = parseChartIdx(state?.activeTooltipIndex);
+                      if (idx !== null) setHoveredIdx(idx);
                     }}
                     onClick={(state: any) => {
-                      if (state && typeof state.activeTooltipIndex === 'number') {
-                        setSelectedIdx(state.activeTooltipIndex);
+                      const idx = parseChartIdx(state?.activeTooltipIndex);
+                      if (idx !== null) {
+                        setPinnedIdx((prev) => (prev === idx ? 0 : idx));
                       }
                     }}
-                    onMouseLeave={() => setSelectedIdx(0)}
+                    onMouseLeave={() => setHoveredIdx(null)}
                   >
                     <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.06)" vertical={false} />
                     <XAxis
@@ -1039,7 +1050,10 @@ export const VictronEssOptimizerPanel: React.FC<VictronEssOptimizerPanelProps> =
                       tickLine={false}
                       tickFormatter={(v) => `${v}%`}
                     />
-                    <Tooltip content={() => null} cursor={{ fill: 'rgba(255,255,255,0.07)' }} />
+                    <Tooltip
+                      cursor={{ fill: 'rgba(255,255,255,0.07)' }}
+                      content={() => null}
+                    />
                     {sum?.breakevenFeedInSpotCents != null && (
                       <ReferenceLine
                         yAxisId="price"
@@ -1055,14 +1069,25 @@ export const VictronEssOptimizerPanel: React.FC<VictronEssOptimizerPanelProps> =
                       radius={[4, 4, 0, 0]}
                       maxBarSize={24}
                       isAnimationActive={false}
+                      cursor="pointer"
+                      onMouseEnter={(_data: any, idx: number) => {
+                        if (typeof idx === 'number' && idx >= 0 && idx < chartData.length) {
+                          setHoveredIdx(idx);
+                        }
+                      }}
+                      onClick={(_data: any, idx: number) => {
+                        if (typeof idx === 'number' && idx >= 0 && idx < chartData.length) {
+                          setPinnedIdx((prev) => (prev === idx ? 0 : idx));
+                        }
+                      }}
                     >
                       {chartData.map((entry, idx) => (
                         <Cell
                           key={`cell-${idx}`}
                           fill={ACTION_COLORS[entry.action]}
-                          fillOpacity={idx === selectedIdx ? 1 : entry.isCurrent ? 0.95 : 0.78}
-                          stroke={idx === selectedIdx ? '#ffffff' : 'none'}
-                          strokeWidth={idx === selectedIdx ? 1.5 : 0}
+                          fillOpacity={idx === displayIdx ? 1 : entry.isCurrent ? 0.95 : 0.78}
+                          stroke={idx === displayIdx ? '#ffffff' : 'none'}
+                          strokeWidth={idx === displayIdx ? 1.5 : 0}
                         />
                       ))}
                     </Bar>
