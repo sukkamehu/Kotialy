@@ -126,8 +126,14 @@ class S3Service {
       // 2. Upload fresh gzip-compressed database snapshot to latest.db.gz
       const latestRes = await this.uploadFile(latestRelKey, compressedData, 'application/gzip');
 
-      // 3. Prune any other legacy or old uncompressed backups (keeps strictly max 2: latest & previous)
-      await this.pruneExcessBackups([fullLatestKey, fullPreviousKey]);
+      // 3. Also back up critical host/container configs (.env, tuya_keys.json, zigbee2mqtt, openvpn)
+      const configRes = await this.backupConfigBundle();
+
+      // 4. Prune any other legacy or old uncompressed backups (keeps strictly latest & previous of db + config)
+      const keepKeys = [fullLatestKey, fullPreviousKey];
+      if (configRes?.latestKey) keepKeys.push(configRes.latestKey);
+      if (configRes?.previousKey) keepKeys.push(configRes.previousKey);
+      await this.pruneExcessBackups(keepKeys);
 
       this.lastBackupAt = Date.now();
       this.lastBackupStatus = 'success';
@@ -140,6 +146,7 @@ class S3Service {
         rawSizeBytes: rawData.length,
         latestKey: fullLatestKey,
         previousKey: fullPreviousKey,
+        configBackup: configRes,
         uploadedAt: this.lastBackupAt,
       };
     } catch (err) {
@@ -147,6 +154,77 @@ class S3Service {
       this.lastBackupError = err.message;
       console.error('[R2] Database backup failed:', err);
       return { success: false, error: err.message };
+    }
+  }
+
+  /**
+   * Backup critical configuration & secrets bundle (.env, tuya_keys.json, zigbee2mqtt, openvpn)
+   * as a single compressed tar.gz archive to Cloudflare R2 (keeps latest + previous).
+   */
+  async backupConfigBundle() {
+    if (!this.isConfigured()) return { success: false, error: 'R2 not configured' };
+
+    const { execFileSync } = require('child_process');
+    const os = require('os');
+    const tmpArchive = path.join(os.tmpdir(), `kotialy-config-${Date.now()}.tar.gz`);
+
+    const candidates = [
+      { label: '.env', cwd: '/app/backup-sources', entry: '.env' },
+      { label: 'tuya_keys.json', cwd: path.dirname(process.env.DB_PATH || path.join(__dirname, 'data', 'kotialy.db')), entry: 'tuya_keys.json' },
+      { label: 'zigbee2mqtt', cwd: '/app/backup-sources', entry: 'zigbee2mqtt' },
+      { label: 'openvpn', cwd: '/app/backup-sources', entry: 'openvpn' },
+    ];
+
+    const tarArgs = ['-czf', tmpArchive, '--exclude=zigbee2mqtt/log', '--exclude=zigbee2mqtt/log/*'];
+    const included = [];
+    for (const c of candidates) {
+      const fullPath = path.join(c.cwd, c.entry);
+      if (fs.existsSync(fullPath)) {
+        tarArgs.push('-C', c.cwd, c.entry);
+        included.push(c.label);
+      }
+    }
+
+    if (included.length === 0) {
+      return { success: false, error: 'No config sources found to archive' };
+    }
+
+    try {
+      execFileSync('tar', tarArgs, { stdio: 'pipe', timeout: 30_000 });
+      const bundleBuffer = fs.readFileSync(tmpArchive);
+
+      const latestRelKey = 'backups/kotialy-config-latest.tar.gz';
+      const previousRelKey = 'backups/kotialy-config-previous.tar.gz';
+      const fullLatestKey = this.prefix ? `${this.prefix.replace(/\/+$/, '')}/${latestRelKey}` : latestRelKey;
+      const fullPreviousKey = this.prefix ? `${this.prefix.replace(/\/+$/, '')}/${previousRelKey}` : previousRelKey;
+
+      // Rotate previous config bundle if latest exists
+      try {
+        await this.client.send(new CopyObjectCommand({
+          Bucket: this.bucketName,
+          CopySource: `${this.bucketName}/${fullLatestKey}`,
+          Key: fullPreviousKey,
+        }));
+      } catch {
+        // Initial run
+      }
+
+      const uploaded = await this.uploadFile(latestRelKey, bundleBuffer, 'application/gzip');
+      console.log(`[R2] Config bundle backed up to Cloudflare R2 (${(bundleBuffer.length / 1024).toFixed(1)} KB, included: ${included.join(', ')}): ${uploaded.key}`);
+      return {
+        success: true,
+        sizeBytes: bundleBuffer.length,
+        included,
+        latestKey: fullLatestKey,
+        previousKey: fullPreviousKey,
+      };
+    } catch (err) {
+      console.error('[R2] Config bundle backup failed:', err.message);
+      return { success: false, error: err.message };
+    } finally {
+      try {
+        if (fs.existsSync(tmpArchive)) fs.unlinkSync(tmpArchive);
+      } catch { }
     }
   }
 

@@ -92,6 +92,9 @@ services:
       BACKUP_INTERVAL_MINUTES: ${BACKUP_INTERVAL_MINUTES:-720}
     volumes:
       - server-data:/app/data
+      - ./.env:/app/backup-sources/.env:ro
+      - zigbee2mqtt-data:/app/backup-sources/zigbee2mqtt:ro
+      - openvpn-data:/app/backup-sources/openvpn:ro
     depends_on:
       mqtt:
         condition: service_healthy
