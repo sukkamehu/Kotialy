@@ -438,6 +438,10 @@ function computePlan() {
       estimatedLoadKw = round(liveKw * 0.6 + estimatedLoadKw * 0.4, 2);
     }
 
+    const remainingHours = idx === 0
+      ? Math.max(0.15, Math.min(1.0, (hTs + 3600000 - now) / 3600000))
+      : 1.0;
+
     return {
       startTime: hTs,
       endTime: hTs + 3600000,
@@ -446,7 +450,7 @@ function computePlan() {
       outdoorTempC,
       weatherSymbol: weather?.symbol || null,
       estimatedLoadKw,
-      durationHours: 1.0,
+      durationHours: round(remainingHours, 3),
     };
   });
 
@@ -540,7 +544,12 @@ function computePlan() {
   // Backward induction: t = T - 1 down to 0
   for (let t = T - 1; t >= 0; t--) {
     const slot = slotsInput[t];
-    const loadKwh = slot.estimatedLoadKw;
+    const slotHours = slot.durationHours || 1.0;
+    const loadKwh = slot.estimatedLoadKw * slotHours;
+    const slotMaxChargeDcKwh = sustainedMaxChargeDcKw * slotHours;
+    const slotMaxChargeAcKwh = maxChargeKw * 1.15 * slotHours;
+    const slotMaxDischargeKwh = maxDischargeKw * slotHours;
+    const slotMaxFeedInKwh = maxFeedInKw * slotHours;
     const buyC = slot.buyPriceCents;
     const sellC = slot.sellPriceCents;
     const canFeedIn =
@@ -581,10 +590,10 @@ function computePlan() {
             };
           }
         } else if (deltaSoc > 0) {
-          // Action: CHARGE from grid (bounded by realistic sustained multi-hour DC charge rate)
-          if (deltaBattKwh > sustainedMaxChargeDcKw + 0.05) continue;
+          // Action: CHARGE from grid (bounded by realistic sustained multi-hour DC charge rate × remaining slot hours)
+          if (deltaBattKwh > slotMaxChargeDcKwh + 0.05) continue;
           const chargeAcKwh = deltaBattKwh / etaCh;
-          if (chargeAcKwh > maxChargeKw * 1.15 + 0.05) continue;
+          if (chargeAcKwh > slotMaxChargeAcKwh + 0.05) continue;
 
           // Objective includes real cost + wear + gentle night tie-breaker (only on charged energy, never house load)
           const optStepCost = loadKwh * buyC + chargeAcKwh * chargeEffectiveBuyC + deltaBattKwh * halfWear;
@@ -599,7 +608,7 @@ function computePlan() {
               gridChargeKwh: chargeAcKwh,
               selfConsumeKwh: 0,
               feedInKwh: 0,
-              plannedPowerW: Math.round(Math.min(hw.effectiveMaxChargeW, chargeAcKwh * 1000)),
+              plannedPowerW: Math.round(Math.min(hw.effectiveMaxChargeW, (chargeAcKwh / slotHours) * 1000)),
               realCostCents: realStepCost,
             };
           }
@@ -607,16 +616,16 @@ function computePlan() {
           // deltaSoc < 0 -> Discharging battery (SELF_CONSUME and/or FEED_IN)
           const dischargedBattKwh = -deltaBattKwh;
           const acOutputKwh = dischargedBattKwh * etaDis;
-          if (acOutputKwh > maxDischargeKw + 0.05) continue;
+          if (acOutputKwh > slotMaxDischargeKwh + 0.05) continue;
 
           const selfConsumeKwh = Math.min(loadKwh, acOutputKwh);
           const remainingLoadKwh = Math.max(0, loadKwh - selfConsumeKwh);
           const exportKwh = Math.max(0, acOutputKwh - selfConsumeKwh);
 
-          if (exportKwh >= Math.max(halfStepAcKwh, 0.5)) {
-            // Action: FEED_IN (covers house load + exports >= 0.5 kWh surplus to grid)
+          if (exportKwh >= Math.max(halfStepAcKwh, 0.5 * slotHours)) {
+            // Action: FEED_IN (covers house load + exports >= 0.5 kWh/h surplus to grid)
             if (!canFeedIn) continue;
-            if (exportKwh > maxFeedInKw + 0.05) continue;
+            if (exportKwh > slotMaxFeedInKwh + 0.05) continue;
 
             const realStepCost = remainingLoadKwh * buyC - exportKwh * sellC;
             const optStepCost = realStepCost + dischargedBattKwh * halfWear;
@@ -630,14 +639,14 @@ function computePlan() {
                 gridChargeKwh: 0,
                 selfConsumeKwh,
                 feedInKwh: exportKwh,
-                plannedPowerW: Math.round(Math.min(hw.effectiveMaxFeedInW, exportKwh * 1000)),
+                plannedPowerW: Math.round(Math.min(hw.effectiveMaxFeedInW, (exportKwh / slotHours) * 1000)),
                 realCostCents: realStepCost,
               };
             }
           } else {
             // Action: SELF_CONSUME (covers house load only, zero grid export)
             if (!canSelfConsume) continue;
-            if (selfConsumeKwh < 0.15) continue;
+            if (selfConsumeKwh < 0.15 * slotHours) continue;
             const realStepCost = remainingLoadKwh * buyC;
             const optStepCost = realStepCost + dischargedBattKwh * halfWear;
             const total = optStepCost + dp[t + 1][j];
@@ -650,7 +659,7 @@ function computePlan() {
                 gridChargeKwh: 0,
                 selfConsumeKwh,
                 feedInKwh: 0,
-                plannedPowerW: Math.round(Math.min(hw.effectiveMaxDischargeW, selfConsumeKwh * 1000)),
+                plannedPowerW: Math.round(Math.min(hw.effectiveMaxDischargeW, (selfConsumeKwh / slotHours) * 1000)),
                 realCostCents: realStepCost,
               };
             }

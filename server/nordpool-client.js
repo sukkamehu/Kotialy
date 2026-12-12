@@ -25,9 +25,15 @@ function warn(...args) {
   console.warn('[NORDPOOL]', ...args);
 }
 
-function fetchJson(url) {
+function fetchJson(url, redirectDepth = 0) {
   return new Promise((resolve, reject) => {
     const req = https.get(url, { timeout: 15000 }, (res) => {
+      if ([301, 302, 303, 307, 308].includes(res.statusCode) && res.headers.location && redirectDepth < 3) {
+        const nextUrl = new URL(res.headers.location, url).toString();
+        res.resume();
+        resolve(fetchJson(nextUrl, redirectDepth + 1));
+        return;
+      }
       let data = '';
       res.on('data', (chunk) => { data += chunk; });
       res.on('end', () => {
@@ -125,7 +131,7 @@ function hasTomorrowPricesInDb() {
 
 async function fetchDayFromSahkotinFallback(date) {
   const start = new Date(date.getFullYear(), date.getMonth(), date.getDate(), 0, 0, 0, 0);
-  const end = new Date(start.getTime() + 24 * 3600_000 - 1000);
+  const end = new Date(start.getTime() + 24 * 3600_000);
   const url = `https://sahkotin.fi/prices?quarter&fix&start=${encodeURIComponent(start.toISOString())}&end=${encodeURIComponent(end.toISOString())}`;
   const res = await fetchJson(url);
   if (!res || !Array.isArray(res.prices)) return [];
@@ -279,9 +285,10 @@ function startScheduler(intervalMs = 60 * 60 * 1000, onTomorrowPublished = null)
     const now = Date.now();
     if (hasTomorrowPricesInDb()) return;
 
-    const inPrimaryWindow = clock.minutesOfDay >= 13 * 60 + 42 && clock.minutesOfDay <= 14 * 60 + 40;
+    const inBurstWindow = clock.minutesOfDay >= 13 * 60 + 42 && clock.minutesOfDay <= 14 * 60 + 5;
+    const inPrimaryWindow = clock.minutesOfDay > 14 * 60 + 5 && clock.minutesOfDay <= 14 * 60 + 40;
     const inRetryWindow = clock.minutesOfDay > 14 * 60 + 40 && clock.minutesOfDay <= 18 * 60;
-    const minIntervalMs = inPrimaryWindow ? 2 * 60_000 : inRetryWindow ? 10 * 60_000 : null;
+    const minIntervalMs = inBurstWindow ? 60_000 : inPrimaryWindow ? 2 * 60_000 : inRetryWindow ? 10 * 60_000 : null;
 
     if (minIntervalMs !== null && now - lastFastAttemptMs >= minIntervalMs) {
       lastFastAttemptMs = now;
