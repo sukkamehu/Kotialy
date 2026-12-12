@@ -1051,8 +1051,64 @@ export const VictronEssOptimizerPanel: React.FC<VictronEssOptimizerPanelProps> =
                       tickFormatter={(v) => `${v}%`}
                     />
                     <Tooltip
-                      cursor={{ fill: 'rgba(255,255,255,0.07)' }}
-                      content={() => null}
+                      cursor={{ fill: 'rgba(255,255,255,0.08)' }}
+                      content={({ active, payload }: any) => {
+                        if (!active || !payload || !payload.length) return null;
+                        const slot: VictronOptimizerSlot | undefined = payload[0]?.payload?.raw;
+                        if (!slot) return null;
+                        const col = ACTION_COLORS[slot.action] || '#94a3b8';
+                        return (
+                          <div
+                            style={{
+                              background: 'rgba(15, 23, 42, 0.96)',
+                              border: `1px solid ${col}88`,
+                              borderRadius: 10,
+                              padding: '10px 12px',
+                              boxShadow: '0 8px 24px rgba(0,0,0,0.55)',
+                              minWidth: 215,
+                              maxWidth: 280,
+                              fontSize: 12,
+                              color: '#e2e8f0',
+                              fontVariantNumeric: 'tabular-nums',
+                              pointerEvents: 'none',
+                            }}
+                          >
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 6 }}>
+                              <strong style={{ color: '#f8fafc', fontSize: 12.5 }}>
+                                {fmtDayTime(slot.startTime)}–{fmtTime(slot.endTime)}
+                              </strong>
+                              <span
+                                style={{
+                                  fontSize: 10.5,
+                                  fontWeight: 700,
+                                  padding: '2px 6px',
+                                  borderRadius: 6,
+                                  background: `${col}22`,
+                                  color: col,
+                                  border: `1px solid ${col}55`,
+                                }}
+                              >
+                                {ACTION_ICONS[slot.action]} {slot.actionShortLabel || slot.actionLabel}
+                              </span>
+                            </div>
+                            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '3px 10px', marginBottom: 6 }}>
+                              <span style={{ color: '#94a3b8' }}>Osto: <strong style={{ color: '#facc15' }}>{slot.buyPriceCents.toFixed(1)} snt</strong></span>
+                              <span style={{ color: '#94a3b8' }}>Myynti: <strong style={{ color: '#c084fc' }}>{slot.sellPriceCents.toFixed(1)} snt</strong></span>
+                              <span style={{ color: '#94a3b8' }}>SoC: <strong style={{ color: '#38bdf8' }}>{slot.socStart}% → {slot.socEnd}%</strong></span>
+                              <span style={{ color: '#94a3b8' }}>Kuorma: <strong style={{ color: '#f8fafc' }}>{slot.estimatedLoadKw.toFixed(2)} kW</strong></span>
+                              {slot.outdoorTempC !== null && (
+                                <span style={{ color: '#94a3b8' }}>Ulko: <strong style={{ color: '#f8fafc' }}>{slot.outdoorTempC.toFixed(1)} °C</strong></span>
+                              )}
+                              {slot.plannedPowerW > 0 && (
+                                <span style={{ color: '#94a3b8' }}>Teho: <strong style={{ color: col }}>{(slot.plannedPowerW / 1000).toFixed(2)} kW</strong></span>
+                              )}
+                            </div>
+                            <div style={{ fontSize: 11, color: '#cbd5e1', lineHeight: 1.35, borderTop: '1px solid rgba(255,255,255,0.08)', paddingTop: 5 }}>
+                              {slot.reason}
+                            </div>
+                          </div>
+                        );
+                      }}
                     />
                     {sum?.breakevenFeedInSpotCents != null && (
                       <ReferenceLine

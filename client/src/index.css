@@ -716,6 +716,13 @@ h1, h2, h3, h4 {
 .recharts-tooltip-wrapper {
   outline: none;
 }
+.recharts-wrapper,
+.recharts-wrapper:focus,
+.recharts-wrapper *:focus,
+.recharts-surface,
+.recharts-surface:focus {
+  outline: none !important;
+}
 
 /* ─── Status Bar & Header Layout ─────────────────────────────── */
 .status-bar {
