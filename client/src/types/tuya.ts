@@ -2,6 +2,7 @@ export type TuyaDeviceType =
   | 'sauna_switch'
   | 'climate'
   | 'water_leak'
+  | 'smoke_detector'
   | 'door'
   | 'gateway'
   | 'switch'
@@ -26,6 +27,11 @@ export interface TuyaDevice {
     humidity?: number;
     battery?: number | null;
     leak_detected?: boolean;
+    smoke_detected?: boolean;
+    co_detected?: boolean;
+    gas_detected?: boolean;
+    alarm_active?: boolean;
+    alarm_kind?: 'smoke' | 'co' | 'gas' | 'normal';
     is_open?: boolean;
     bright_value?: number;
     temp_value?: number;

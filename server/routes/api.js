@@ -2314,6 +2314,28 @@ router.post('/victron/optimizer/override', requireAdmin, express.json(), (req, r
 });
 
 /**
+ * POST /api/victron/optimizer/emergency/reset
+ * Acknowledge & clear a latched fire/smoke/CO emergency shutdown lock and restore MultiPlus-II inverter to On.
+ */
+router.post('/victron/optimizer/emergency/reset', requireAdmin, express.json(), (req, res) => {
+  try {
+    const force = Boolean(req.body?.force);
+    const activeAlarms = tuyaService.getActiveSmokeCoAlarms ? tuyaService.getActiveSmokeCoAlarms() : [];
+    if (activeAlarms.length > 0 && !force) {
+      const names = activeAlarms.map((d) => d.name).join(', ');
+      return res.status(409).json({
+        error: `Palautus estetty: palo- / häkävaroittimen hälytys on edelleen aktiivinen (${names}).`,
+        activeAlarms: activeAlarms.map((d) => ({ id: d.id, name: d.name, alarm_kind: d.properties?.alarm_kind })),
+      });
+    }
+    const plan = victronEssOptimizer.clearEmergencyLock(true);
+    res.json({ ok: true, plan });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+/**
  * GET /api/victron/profit
  * Returns realized 15-min Victron ESS savings, grid feed-in revenue, daily/monthly ledger, and ROI metrics.
  */

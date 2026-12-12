@@ -97,6 +97,7 @@ export const TemperaturesPage: React.FC<TemperaturesPageProps> = ({
   // Categorize Tuya devices (stably sorted)
   const climateSensors = useMemo(() => stableSortTuyaDevices(devices.filter((d) => d.type === 'climate')), [devices]);
   const waterLeakSensors = useMemo(() => stableSortTuyaDevices(devices.filter((d) => d.type === 'water_leak')), [devices]);
+  const smokeDetectors = useMemo(() => stableSortTuyaDevices(devices.filter((d) => d.type === 'smoke_detector')), [devices]);
   const doorSensors = useMemo(() => stableSortTuyaDevices(devices.filter((d) => d.type === 'door')), [devices]);
 
   // Mitsubishi units
@@ -1449,14 +1450,60 @@ export const TemperaturesPage: React.FC<TemperaturesPageProps> = ({
           </div>
         )}
 
-      {/* Leak & Door Environmental Security Sensors */}
-      {(waterLeakSensors.length > 0 || doorSensors.length > 0) && (
+      {/* Fire / Smoke / CO, Leak & Door Environmental Security Sensors */}
+      {(smokeDetectors.length > 0 || waterLeakSensors.length > 0 || doorSensors.length > 0) && (
         <div className="card" style={{ background: 'rgba(15, 23, 42, 0.8)', border: '1px solid rgba(255, 255, 255, 0.08)', borderRadius: 16, padding: '18px 20px' }}>
-          <div style={{ fontSize: 14, fontWeight: 700, color: 'var(--text-primary)', marginBottom: 14, display: 'flex', alignItems: 'center', gap: 8 }}>
-            <span>🛡️</span> Turva- ja Ympäristöanturit (Vuoto- ja Ovianturit)
+          <div style={{ fontSize: 14, fontWeight: 700, color: 'var(--text-primary)', marginBottom: 14, display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+            <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <span>🛡️</span> Turva- ja Ympäristöanturit (Palo/Häkä, Vuoto & Ovi)
+            </span>
+            {smokeDetectors.length > 0 && (
+              <span style={{ fontSize: 11, color: 'var(--text-muted)', fontWeight: 500 }}>
+                🔥 Hälytys sammuttaa automaattisesti Saunan + Akkujärjestelmän
+              </span>
+            )}
           </div>
 
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12 }}>
+            {smokeDetectors.map((d) => {
+              const isAlarm = Boolean(d.properties.alarm_active || d.properties.smoke_detected || d.properties.co_detected || d.properties.gas_detected);
+              const kindLabel = d.properties.co_detected ? 'HÄKÄHÄLYTYS' : d.properties.gas_detected ? 'KAASUHÄLYTYS' : 'PALOHÄLYTYS';
+              return (
+                <div
+                  key={d.id}
+                  style={{
+                    background: isAlarm ? 'rgba(239, 68, 68, 0.2)' : 'rgba(255, 255, 255, 0.03)',
+                    border: isAlarm ? '2px solid #ef4444' : '1px solid rgba(255, 255, 255, 0.08)',
+                    borderRadius: 12,
+                    padding: '12px 14px',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 6,
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <span style={{ fontWeight: 700, fontSize: 13, color: isAlarm ? '#f87171' : 'var(--text-primary)' }}>
+                      🔥 {d.name}
+                    </span>
+                    <span style={{
+                      fontSize: 10,
+                      fontWeight: 700,
+                      padding: '2px 6px',
+                      borderRadius: 10,
+                      background: isAlarm ? 'rgba(239, 68, 68, 0.3)' : 'rgba(34, 197, 94, 0.15)',
+                      color: isAlarm ? '#ef4444' : '#4ade80',
+                    }}>
+                      {isAlarm ? `🚨 ${kindLabel}` : 'OK (Normaali)'}
+                    </span>
+                  </div>
+                  <div style={{ fontSize: 11, color: 'var(--text-muted)', display: 'flex', justifyContent: 'space-between', marginTop: 4 }}>
+                    <span>Paristo: {d.properties.battery != null ? `${d.properties.battery} %` : '—'}</span>
+                    <span>{d.online ? '🟢 Online' : '⚪ Offline'}</span>
+                  </div>
+                </div>
+              );
+            })}
+
             {waterLeakSensors.map((d) => {
               const isLeak = Boolean(d.properties.watersensor_state === 'alarm' || d.properties.leak);
               return (

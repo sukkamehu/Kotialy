@@ -65,7 +65,7 @@ export const VictronEssOptimizerPanel: React.FC<VictronEssOptimizerPanelProps> =
   readOnly = false,
   onUnlockControl,
 }) => {
-  const { plan, loading, saving, error, updateOptimizerSettings, recompute, setManualOverride } = useVictronOptimizer();
+  const { plan, loading, saving, error, updateOptimizerSettings, recompute, setManualOverride, clearEmergencyLock } = useVictronOptimizer();
   const [showConfig, setShowConfig] = useState(false);
   const [viewMode, setViewMode] = useState<'chart' | 'table'>('chart');
   const [selectedIdx, setSelectedIdx] = useState<number>(0);
@@ -204,6 +204,9 @@ export const VictronEssOptimizerPanel: React.FC<VictronEssOptimizerPanelProps> =
   const hw = plan?.hardware;
 
   const execBadge = (() => {
+    if (plan?.emergencyLock?.active) {
+      return { text: '🚨 HÄTÄSAMMUTUS AKTIIVINEN', bg: 'rgba(239,68,68,0.22)', color: '#f87171', border: 'rgba(239,68,68,0.65)' };
+    }
     if (!cfg?.enabled) {
       return { text: '⏸️ Optimoija pois päältä', bg: 'rgba(100,116,139,0.16)', color: '#94a3b8', border: 'rgba(148,163,184,0.35)' };
     }
@@ -217,6 +220,63 @@ export const VictronEssOptimizerPanel: React.FC<VictronEssOptimizerPanelProps> =
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      {/* Emergency Fire / Smoke / CO Shutdown Banner */}
+      {plan?.emergencyLock?.active && (
+        <div
+          className="card"
+          style={{
+            padding: '16px 20px',
+            background: 'rgba(239, 68, 68, 0.16)',
+            border: '2px solid rgba(239, 68, 68, 0.75)',
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            flexWrap: 'wrap',
+            gap: 12,
+          }}
+        >
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+            <div style={{ fontWeight: 800, fontSize: 15, color: '#f87171' }}>
+              🚨🔥 PALO- / HÄKÄHÄLYTYS — AKKUJÄRJESTELMÄ & SAUNA SAMMUTETTU
+            </div>
+            <div style={{ fontSize: 12.5, color: 'var(--text-primary)' }}>
+              {plan.emergencyLock.reason}
+              {plan.emergencyLock.triggeredAt && (
+                <span style={{ color: 'var(--text-muted)', marginLeft: 8 }}>
+                  (lauennut {new Date(plan.emergencyLock.triggeredAt).toLocaleString('fi-FI')})
+                </span>
+              )}
+            </div>
+            <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+              MultiPlus-II invertteri on asetettu OFF-tilaan (Mode 4) ja kaikki lataus-/purkutehot nollattu. Tarkista tilanne ennen kuittausta.
+            </div>
+          </div>
+          {!readOnly && (
+            <button
+              type="button"
+              disabled={saving}
+              onClick={async () => {
+                setFeedback(null);
+                const res = await clearEmergencyLock(false);
+                if (res.ok) {
+                  setFeedback({ type: 'ok', text: 'Hätäsammutus kuitattu — invertteri ja optimoija palautettu normaalitilaan.' });
+                } else {
+                  setFeedback({ type: 'err', text: res.error || 'Kuittaus estetty.' });
+                }
+              }}
+              className="btn btn-sm"
+              style={{
+                background: 'rgba(239, 68, 68, 0.28)',
+                border: '1px solid #ef4444',
+                color: '#fecaca',
+                fontWeight: 700,
+              }}
+            >
+              🔓 Kuittaa hälytys & palauta akkujärjestelmä
+            </button>
+          )}
+        </div>
+      )}
       {/* Header & Controls Bar */}
       <div className="card" style={{ padding: '14px 18px' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>

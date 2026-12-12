@@ -241,8 +241,14 @@ export interface VictronOptimizerPlan {
     due: boolean;
     nextDueAt: number;
   };
+  emergencyLock?: {
+    active: boolean;
+    reason: string;
+    triggeredAt: number | null;
+    devices: string[];
+  };
   execution: {
-    state: 'INIT' | 'ACTIVE' | 'LOCKED_READ_ONLY' | 'OFFLINE' | 'DISABLED' | 'ERROR';
+    state: 'INIT' | 'ACTIVE' | 'EMERGENCY_SHUTDOWN' | 'LOCKED_READ_ONLY' | 'OFFLINE' | 'DISABLED' | 'ERROR';
     ts: number | null;
     appliedWrites: Array<{ topic: string; value: number }>;
     message: string;

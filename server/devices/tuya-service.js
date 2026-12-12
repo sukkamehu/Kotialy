@@ -19,8 +19,11 @@ class TuyaService {
     this.devices = [];
     this.devicesById = new Map();
     this.pollTimer = null;
+    this.smokePollTimer = null;
     this.safetyTimer = null;
     this.isPolling = false;
+    this.isPollingSmoke = false;
+    this.lastFireEmergencyNotifAt = 0;
     this.lastCommandAt = 0;
     this.lastCommandState = null;
     this.lastGlowKey = null;
@@ -257,6 +260,9 @@ class TuyaService {
       // Instant MQTT state broadcast
       this.publishSaunaMqtt();
 
+      // Immediate Fire / Smoke / CO safety check & emergency shutdown
+      await this.checkFireCoEmergency();
+
       return enrichedDevices;
     } catch (err) {
       console.error('[TUYA] Failed to fetch devices:', err.message);
@@ -325,6 +331,53 @@ class TuyaService {
       const stateVal = String(statusMap.watersensor_state || '');
       properties.leak_detected = stateVal === '1' || statusMap.watersensor_state === 1 || statusMap.leak === true;
       properties.battery = statusMap.battery_percentage != null ? Number(statusMap.battery_percentage) : null;
+    }
+    // 3b. Smoke / CO / Gas alarm detector (ywbj, cobj, rqbj, or matching alarm DPs)
+    else if (
+      category === 'ywbj' ||
+      category === 'cobj' ||
+      category === 'rqbj' ||
+      statusMap.smoke_sensor_status !== undefined ||
+      statusMap.smoke_sensor_state !== undefined ||
+      statusMap.co_status !== undefined ||
+      statusMap.co_state !== undefined ||
+      statusMap.gas_sensor_status !== undefined
+    ) {
+      type = 'smoke_detector';
+      const isAlarmVal = (v) => {
+        if (v === true || v === 1) return true;
+        const s = String(v ?? '').toLowerCase();
+        return s === 'alarm' || s === '1' || s === 'true' || s === 'smoke' || s === 'co' || s === 'gas';
+      };
+      const smokeDetected =
+        isAlarmVal(statusMap.smoke_sensor_status) ||
+        isAlarmVal(statusMap.smoke_sensor_state) ||
+        isAlarmVal(statusMap.smoke);
+      const coDetected =
+        isAlarmVal(statusMap.co_status) ||
+        isAlarmVal(statusMap.co_state) ||
+        isAlarmVal(statusMap.carbon_monoxide);
+      const gasDetected =
+        isAlarmVal(statusMap.gas_sensor_status) ||
+        isAlarmVal(statusMap.gas_sensor_state);
+
+      properties.smoke_detected = smokeDetected;
+      properties.co_detected = coDetected;
+      properties.gas_detected = gasDetected;
+      properties.alarm_active = Boolean(smokeDetected || coDetected || gasDetected);
+      properties.alarm_kind = coDetected ? 'co' : smokeDetected ? 'smoke' : gasDetected ? 'gas' : 'normal';
+      properties.alarm_volume = statusMap.alarm_volume || null;
+      properties.muffling = statusMap.muffling === true;
+      if (statusMap.battery_percentage != null) {
+        properties.battery = Number(statusMap.battery_percentage);
+      } else if (statusMap.battery != null) {
+        properties.battery = Number(statusMap.battery);
+      } else if (statusMap.battery_state) {
+        const bs = String(statusMap.battery_state).toLowerCase();
+        properties.battery = bs === 'high' ? 100 : bs === 'middle' ? 50 : bs === 'low' ? 15 : null;
+      } else {
+        properties.battery = null;
+      }
     }
     // 4. Door / Window sensor (mcs)
     else if (category === 'mcs') {
@@ -518,6 +571,15 @@ class TuyaService {
    * Control Sauna Relay with strict safety duration limit
    */
   async setSaunaPower(turnOn, durationMinutes = 180) {
+    // Safety block: never allow turning sauna ON while a smoke / CO alarm is active
+    if (turnOn) {
+      const activeAlarms = this.getActiveSmokeCoAlarms();
+      if (activeAlarms.length > 0) {
+        const names = activeAlarms.map((d) => d.name).join(', ');
+        throw new Error(`Saunan käynnistys estetty: palo- / häkävaroittimen hälytys aktiivinen (${names})!`);
+      }
+    }
+
     // Clamp duration to max 180 minutes (3 hours)
     const clampedMinutes = Math.min(Math.max(15, parseInt(durationMinutes) || 180), this.maxHours * 60);
 
@@ -1111,6 +1173,12 @@ class TuyaService {
       this.pollTimer = setInterval(() => {
         this.fetchDevices().catch(() => { });
       }, pollInterval);
+
+      // Fast dedicated safety poll (every 30s) for smoke / CO / gas detectors via 1 lightweight batch call
+      const smokePollInterval = parseInt(process.env.TUYA_SMOKE_POLL_INTERVAL_MS) || 30000;
+      this.smokePollTimer = setInterval(() => {
+        this.pollSmokeCoDetectors().catch(() => { });
+      }, smokePollInterval);
     }
 
     // Safety timeout check every 5 seconds
@@ -1135,6 +1203,7 @@ class TuyaService {
         else if (category === 'kg') type = 'sauna_switch';
         else if (category === 'wsdcg') type = 'climate';
         else if (category === 'sj') type = 'water_leak';
+        else if (category === 'ywbj' || category === 'cobj' || category === 'rqbj') type = 'smoke_detector';
         else if (category === 'mcs') type = 'door';
         else if (category === 'dj' || category === 'dd') type = 'light';
         else if (category === 'tdq') type = 'switch';
@@ -1746,8 +1815,150 @@ class TuyaService {
     }
   }
 
+  /**
+   * Return all smoke / CO / gas detectors currently reporting an active alarm.
+   */
+  getActiveSmokeCoAlarms() {
+    return (this.devices || []).filter(
+      (d) =>
+        d.type === 'smoke_detector' &&
+        Boolean(d.properties?.alarm_active || d.properties?.smoke_detected || d.properties?.co_detected || d.properties?.gas_detected)
+    );
+  }
+
+  /**
+   * Fast lightweight batch poll exclusively for smoke / CO / gas detectors (1 API call per cycle).
+   */
+  async pollSmokeCoDetectors() {
+    if (this.isPollingSmoke || !this.isConfigured()) return;
+    if (Date.now() < this.cloudQuotaExhaustedUntil) return;
+    const detectors = (this.devices || []).filter((d) => d.type === 'smoke_detector' && d.id && !String(d.id).startsWith('zigbee_'));
+    if (detectors.length === 0) return;
+
+    this.isPollingSmoke = true;
+    try {
+      const ids = detectors.map((d) => d.id).join(',');
+      const res = await this.request(`/v1.0/iot-03/devices/status?device_ids=${encodeURIComponent(ids)}`, 'GET');
+      if (!res?.success || !Array.isArray(res.result)) return;
+
+      let changed = false;
+      for (const entry of res.result) {
+        const existing = this.devicesById.get(entry.id);
+        if (!existing || !Array.isArray(entry.status)) continue;
+
+        const statusMap = {};
+        for (const s of entry.status) statusMap[s.code] = s.value;
+
+        const isAlarmVal = (v) => {
+          if (v === true || v === 1) return true;
+          const str = String(v ?? '').toLowerCase();
+          return str === 'alarm' || str === '1' || str === 'true' || str === 'smoke' || str === 'co' || str === 'gas';
+        };
+        const smokeDetected =
+          isAlarmVal(statusMap.smoke_sensor_status) ||
+          isAlarmVal(statusMap.smoke_sensor_state) ||
+          isAlarmVal(statusMap.smoke);
+        const coDetected =
+          isAlarmVal(statusMap.co_status) ||
+          isAlarmVal(statusMap.co_state) ||
+          isAlarmVal(statusMap.carbon_monoxide);
+        const gasDetected =
+          isAlarmVal(statusMap.gas_sensor_status) ||
+          isAlarmVal(statusMap.gas_sensor_state);
+        const alarmActive = Boolean(smokeDetected || coDetected || gasDetected);
+
+        if (existing.properties.alarm_active !== alarmActive) {
+          changed = true;
+        }
+        existing.properties.smoke_detected = smokeDetected;
+        existing.properties.co_detected = coDetected;
+        existing.properties.gas_detected = gasDetected;
+        existing.properties.alarm_active = alarmActive;
+        existing.properties.alarm_kind = coDetected ? 'co' : smokeDetected ? 'smoke' : gasDetected ? 'gas' : 'normal';
+        if (statusMap.battery_percentage != null) {
+          existing.properties.battery = Number(statusMap.battery_percentage);
+        }
+        existing.update_time = Date.now();
+        this.syncDeviceToDb(existing);
+      }
+
+      if (changed && this.wsBroadcast) {
+        this.wsBroadcast({
+          type: 'tuya_devices',
+          devices: this.getEnrichedDevices(),
+          sauna: this.getSaunaStatus(),
+          ts: Date.now(),
+        });
+      }
+
+      await this.checkFireCoEmergency();
+    } catch (err) {
+      console.warn('[TUYA:SAFETY] Smoke/CO batch poll failed:', err.message);
+    } finally {
+      this.isPollingSmoke = false;
+    }
+  }
+
+  /**
+   * Emergency Fire / Smoke / CO response:
+   * Immediately cuts power to Sauna + shuts down Victron battery/inverter system + sends critical alert.
+   */
+  async checkFireCoEmergency() {
+    const alarming = this.getActiveSmokeCoAlarms();
+    if (alarming.length === 0) return;
+
+    const names = alarming.map((d) => {
+      const kind = d.properties?.co_detected ? 'HÄKÄ' : d.properties?.gas_detected ? 'KAASU' : 'PALO/SAVU';
+      return `${d.name} (${kind})`;
+    });
+    const reason = `Palo- / häkähälytys: ${names.join(', ')}`;
+    console.error(`[SAFETY] 🚨🔥 ${reason} — KÄYNNISTETÄÄN VÄLITÖN HÄTÄSAMMUTUS (Sauna + Akkujärjestelmä)!`);
+
+    // 1. Immediately shut down Sauna & cancel any scheduled sauna heating
+    try {
+      this.saunaState.scheduledStartAt = null;
+      this.saunaState.scheduledDurationMinutes = null;
+      db.updateState('tuya/sauna/scheduled_start_at', '0');
+      db.updateState('tuya/sauna/scheduled_duration', '0');
+      await this.setSaunaPower(false);
+      // Belt-and-suspenders: retry OFF after 2s in case local/cloud relay had a transient hiccup
+      setTimeout(() => {
+        this.setSaunaPower(false).catch(() => { });
+      }, 2000);
+    } catch (err) {
+      console.error('[SAFETY] Sauna emergency shutdown error:', err.message);
+    }
+
+    // 2. Immediately shut down Victron battery & MultiPlus-II inverter (Mode 4 = OFF + latched lock)
+    try {
+      const victronEssOptimizer = require('../victron-ess-optimizer');
+      victronEssOptimizer.triggerEmergencyShutdown(reason, alarming.map((d) => d.name));
+    } catch (err) {
+      console.error('[SAFETY] Victron emergency shutdown error:', err.message);
+    }
+
+    // 3. Immediate critical push notification (cooldown 2 min while alarm remains active)
+    const now = Date.now();
+    if (now - this.lastFireEmergencyNotifAt >= 2 * 60 * 1000) {
+      this.lastFireEmergencyNotifAt = now;
+      try {
+        const notificationService = require('../notification-service');
+        await notificationService.sendNotification({
+          title: '🚨🔥 PALO- / HÄKÄHÄLYTYS — HÄTÄSAMMUTUS!',
+          body: `Hälytys kohteessa: ${names.join(', ')}. Sauna ja akkujärjestelmä sammutettu automaattisesti!`,
+          severity: 'critical',
+          type: 'smoke',
+          url: '/',
+        });
+      } catch (err) {
+        console.error('[SAFETY] Failed to send fire/CO push notification:', err.message);
+      }
+    }
+  }
+
   destroy() {
     if (this.pollTimer) clearInterval(this.pollTimer);
+    if (this.smokePollTimer) clearInterval(this.smokePollTimer);
     if (this.safetyTimer) clearInterval(this.safetyTimer);
     if (this.localPollTimer) clearInterval(this.localPollTimer);
   }

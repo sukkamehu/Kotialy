@@ -342,13 +342,17 @@ function computePlan() {
   tomorrowMidnight.setHours(24, 0, 0, 0);
   const hasTomorrowPrices = sortedHours.some((ts) => ts >= tomorrowMidnight.getTime() + 6 * 3600000);
   const autoBalance = getAutoBalanceStatus(cfg, victronStatus, now);
+  const emergencyLock = getEmergencyLock();
 
   if (sortedHours.length === 0) {
     const fallbackDirective = {
       action: 'HOLD',
       actionLabel: ACTION_META.HOLD.label,
       plannedPowerW: 0,
-      reason: 'Nord Pool -pörssisähköhintoja ei ole vielä saatavilla — odotetaan hintadataa.',
+      reason: emergencyLock.active
+        ? `🚨 HÄTÄSAMMUTUS AKTIIVINEN: ${emergencyLock.reason}`
+        : 'Nord Pool -pörssisähköhintoja ei ole vielä saatavilla — odotetaan hintadataa.',
+      safetyOverride: emergencyLock.active ? emergencyLock.reason : null,
       essPayload: buildEssPayloadForAction('HOLD', 0, cfg, hw),
       spotVat0Cents: null,
       buyPriceCents: null,
@@ -359,6 +363,7 @@ function computePlan() {
       config: cfg,
       hardware: hw,
       autoBalance,
+      emergencyLock,
       horizonHours: 0,
       hasTomorrowPrices: false,
       currentQuarterSpotVat0Cents: currentQuarter ? round(currentQuarter.price / 10, 2) : null,
@@ -866,7 +871,12 @@ function computePlan() {
     (a) => a.level === 'alarm'
   );
 
-  if (criticalAlarms.length > 0) {
+  if (emergencyLock.active) {
+    activeAction = 'HOLD';
+    activePowerW = 0;
+    safetyOverride = emergencyLock.reason || 'Palo- / häkähälytys — hätäsammutus';
+    activeReason = `🚨 HÄTÄSAMMUTUS AKTIIVINEN: ${safetyOverride} — invertteri ja akkujärjestelmä sammutettu. Kuittaa hälytys palauttaaksesi toiminnan.`;
+  } else if (criticalAlarms.length > 0) {
     activeAction = 'HOLD';
     activePowerW = 0;
     safetyOverride = `Aktiivinen hälytys: ${criticalAlarms.map((a) => a.label).join(', ')}`;
@@ -934,6 +944,7 @@ function computePlan() {
     config: cfg,
     hardware: hw,
     autoBalance,
+    emergencyLock,
     horizonHours: T,
     hasTomorrowPrices,
     loadForecastSource: vrmBlendedHours >= 6 ? 'vrm_blended' : 'weather_vilp',
@@ -975,7 +986,20 @@ function evaluate() {
     const victronStatus = victronClient.getStatus();
     const directive = plan.currentDirective;
 
-    if (!cfg.enabled) {
+    if (plan.emergencyLock?.active) {
+      let appliedWrites = [];
+      if (victronStatus.connected && victronStatus.inverter?.mode !== 4) {
+        const res = victronClient.emergencyShutdown(plan.emergencyLock.reason);
+        appliedWrites = res.applied || [];
+      }
+      lastExecution = {
+        state: 'EMERGENCY_SHUTDOWN',
+        ts: Date.now(),
+        appliedWrites,
+        message: `🚨 HÄTÄSAMMUTUS AKTIIVINEN: ${plan.emergencyLock.reason}`,
+        safetyOverride: plan.emergencyLock.reason,
+      };
+    } else if (!cfg.enabled) {
       lastExecution = {
         state: 'DISABLED',
         ts: Date.now(),
@@ -1087,6 +1111,87 @@ function getAutoBalanceStatus(cfg, victronStatus, now = Date.now()) {
   };
 }
 
+function getEmergencyLock() {
+  const s = db.getVictronSettings();
+  const active = s.opt_emergency_lock === '1' || s.opt_emergency_lock === 'true';
+  let devices = [];
+  if (s.opt_emergency_devices) {
+    try {
+      const parsed = JSON.parse(s.opt_emergency_devices);
+      if (Array.isArray(parsed)) devices = parsed;
+    } catch { }
+  }
+  return {
+    active,
+    reason: s.opt_emergency_reason || '',
+    triggeredAt: Number(s.opt_emergency_ts || 0) || null,
+    devices,
+  };
+}
+
+function triggerEmergencyShutdown(reason = 'Palo- / häkähälytys', devices = []) {
+  const now = Date.now();
+  const existing = getEmergencyLock();
+  db.updateVictronSetting('opt_emergency_lock', '1');
+  db.updateVictronSetting('opt_emergency_reason', String(reason));
+  if (!existing.active || !existing.triggeredAt) {
+    db.updateVictronSetting('opt_emergency_ts', String(now));
+  }
+  db.updateVictronSetting('opt_emergency_devices', JSON.stringify(devices));
+  // Clear any manual override immediately
+  db.updateVictronSetting('opt_override_action', '');
+  db.updateVictronSetting('opt_override_until', '0');
+
+  // Force hardware shutdown immediately
+  const hwResult = victronClient.emergencyShutdown(reason);
+
+  if (!existing.active && db.insertApcLog) {
+    try {
+      db.insertApcLog(
+        'VICTRON_EMERGENCY_SHUTDOWN',
+        `🚨 HÄTÄSAMMUTUS: ${reason}`,
+        null,
+        victronClient.getStatus()?.battery?.soc ?? null,
+        null
+      );
+    } catch { }
+  }
+
+  lastAppliedSignature = null;
+  const plan = evaluate();
+  return { ok: true, hwResult, plan };
+}
+
+function clearEmergencyLock(restoreInverter = true) {
+  db.updateVictronSetting('opt_emergency_lock', '0');
+  db.updateVictronSetting('opt_emergency_reason', '');
+  db.updateVictronSetting('opt_emergency_ts', '0');
+  db.updateVictronSetting('opt_emergency_devices', '[]');
+
+  if (restoreInverter) {
+    try {
+      victronClient.restoreFromEmergency();
+    } catch (err) {
+      console.warn('[Victron-Optimizer] Restore inverter from emergency failed:', err.message);
+    }
+  }
+
+  if (db.insertApcLog) {
+    try {
+      db.insertApcLog(
+        'VICTRON_EMERGENCY_RESET',
+        'Hätäsammutus kuitattu ja akkujärjestelmä palautettu normaalitilaan.',
+        null,
+        victronClient.getStatus()?.battery?.soc ?? null,
+        null
+      );
+    } catch { }
+  }
+
+  lastAppliedSignature = null;
+  return evaluate();
+}
+
 function getManualOverride() {
   const s = db.getVictronSettings();
   const action = s.opt_override_action || null;
@@ -1194,4 +1299,7 @@ module.exports = {
   updateSettings,
   getManualOverride,
   setManualOverride,
+  getEmergencyLock,
+  triggerEmergencyShutdown,
+  clearEmergencyLock,
 };

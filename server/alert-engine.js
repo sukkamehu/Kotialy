@@ -360,16 +360,22 @@ class AlertEngine {
    */
   async checkSmokeAlerts(state, settings) {
     for (const [topic, item] of Object.entries(state)) {
-      if ((topic.includes('smoke') || topic.includes('palovaroitin')) && (topic.endsWith('/smoke') || topic.endsWith('/smoke_detected'))) {
+      const isSmokeOrCoTopic =
+        topic.endsWith('/smoke') ||
+        topic.endsWith('/smoke_detected') ||
+        topic.endsWith('/co_detected') ||
+        topic.endsWith('/gas_detected');
+      if (isSmokeOrCoTopic) {
         if (item.value === 'true' || item.value === '1' || item.value === true) {
           const parts = topic.split('/');
-          const roomName = parts[1] || 'Asunto';
+          const roomName = (parts[1] || 'Asunto').replace(/_/g, ' ').replace(/\b\w/g, (l) => l.toUpperCase());
+          const isCo = topic.endsWith('/co_detected');
           const key = `smoke_${topic}`;
           if (!this.isCooldown(key, 3 * 60 * 1000)) {
             this.setCooldown(key);
             await notificationService.sendNotification({
-              title: '🔥 PALOVAROITIN HÄLYTTÄÄ!',
-              body: `Savua havaittu kohteessa: ${roomName}. Tarkista tilanne välittömästi!`,
+              title: isCo ? '☠️ HÄKÄVAROITIN HÄLYTTÄÄ!' : '🔥 PALOVAROITIN HÄLYTTÄÄ!',
+              body: `${isCo ? 'Häkää' : 'Savua'} havaittu kohteessa: ${roomName}. Sauna ja akkujärjestelmä sammutetaan!`,
               severity: 'critical',
               type: 'smoke',
               url: '/',

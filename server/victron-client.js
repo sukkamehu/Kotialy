@@ -842,6 +842,47 @@ function applyOptimizerCommand(cmd) {
   return writeEssControl(cmd.essPayload, { onlyChanged: true });
 }
 
+/**
+ * Emergency hardware shutdown (Fire / Smoke / CO alarm).
+ * Immediately switches MultiPlus-II inverter Mode to 4 (OFF) and zeroes all ESS power limits.
+ * Bypasses onlyChanged and read-only lock to guarantee life/property safety when Venus OS is reachable.
+ */
+function emergencyShutdown(reason = 'Palo- / häkähälytys') {
+  if (!client || !connected || !portalId) {
+    console.error(`[Victron] 🚨 EMERGENCY SHUTDOWN requested (${reason}), but Venus OS is disconnected!`);
+    return { ok: false, error: 'Venus OS ei ole yhteydessä', applied: [] };
+  }
+
+  const applied = [];
+  const forcePub = (service, instance, subpath, value) => {
+    const topic = `W/${portalId}/${service}/${instance}/${subpath}`;
+    client.publish(topic, JSON.stringify({ value }));
+    applied.push({ topic, value });
+  };
+
+  // 1. Cut inverter/charger completely OFF (VE.Bus Mode = 4)
+  const vebusInst = pickPrimaryInstance('vebus');
+  if (vebusInst) {
+    forcePub('vebus', vebusInst, 'Mode', 4);
+  }
+  // 2. Zero all ESS charge/discharge/feed-in limits and block grid feedback
+  forcePub('settings', '0', 'Settings/CGwacs/MaxChargePower', 0);
+  forcePub('settings', '0', 'Settings/CGwacs/MaxDischargePower', 0);
+  forcePub('settings', '0', 'Settings/CGwacs/MaxFeedInPower', 0);
+  forcePub('settings', '0', 'Settings/CGwacs/PreventFeedback', 1);
+  forcePub('settings', '0', 'Settings/CGwacs/AcPowerSetPoint', 0);
+
+  console.error(`[Victron] 🚨 EMERGENCY SHUTDOWN EXECUTED (${reason}):`, applied);
+  return { ok: true, applied, status: buildStatus() };
+}
+
+/**
+ * Restore inverter Mode back to 3 (On) after user acknowledges & clears an emergency shutdown.
+ */
+function restoreFromEmergency() {
+  return writeEssControl({ inverterMode: 3 }, { onlyChanged: false });
+}
+
 module.exports = {
   init,
   connect,
@@ -851,4 +892,6 @@ module.exports = {
   updateSettings,
   writeEssControl,
   applyOptimizerCommand,
+  emergencyShutdown,
+  restoreFromEmergency,
 };

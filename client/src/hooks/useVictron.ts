@@ -246,6 +246,31 @@ export function useVictronOptimizer() {
     }
   }, []);
 
+  const clearEmergencyLock = useCallback(async (force = false) => {
+    setSaving(true);
+    setError(null);
+    try {
+      const res = await apiFetch('/api/victron/optimizer/emergency/reset', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ force }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || 'Hätäsammutuksen kuittaus epäonnistui');
+      if (json.plan) {
+        cachedPlan = json.plan;
+        lastPlanFetchAt = Date.now();
+        setPlan(json.plan);
+      }
+      return { ok: true, plan: json.plan as VictronOptimizerPlan };
+    } catch (err: any) {
+      setError(err.message);
+      return { ok: false, error: err.message };
+    } finally {
+      setSaving(false);
+    }
+  }, []);
+
   return {
     plan,
     loading,
@@ -255,6 +280,7 @@ export function useVictronOptimizer() {
     updateOptimizerSettings,
     recompute,
     setManualOverride,
+    clearEmergencyLock,
   };
 }
 
