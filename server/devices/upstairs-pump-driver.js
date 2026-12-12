@@ -208,10 +208,19 @@ class UpstairsPumpDriver {
         antiSeizeActive = true;
         reason = 'Jumiutumissuoja: Päivittäinen huuhteluajo klo 13:00–13:05 (5 min)';
       }
-      // B. Legionella / Sterilization cycle active: run circulation to sanitize upstairs loop
+      // B. Legionella / Sterilization cycle active:
+      // Pause circulation while tank is heating up (< 58 °C) so pipes don't cool the tank and drag out electric booster runtime.
+      // Once tank reaches >= 58 °C (or HOLDING phase), run circulation to sanitize the upstairs loop.
       else if (isSterilizationActive) {
-        targetState = 'ON';
-        reason = 'Legionellatorjunta: LKV-kierto päällä yläkerran putkiston desinfioimiseksi (65 °C)';
+        const tankHotEnoughForFlush =
+          sterState === 'HOLDING' || (currentDhwTemp != null && currentDhwTemp >= 58);
+        if (tankHotEnoughForFlush) {
+          targetState = 'ON';
+          reason = `Legionellatorjunta: LKV-kierto päällä putkiston desinfioimiseksi (${currentDhwTemp != null ? currentDhwTemp.toFixed(1) + ' °C' : '≥ 58 °C'})`;
+        } else {
+          targetState = 'OFF';
+          reason = `Legionellatorjunta: Kierto tauolla lämmitysvaiheen ajan (${currentDhwTemp != null ? currentDhwTemp.toFixed(1) + ' °C' : '?'} < 58 °C) — nopeutetaan varaajan nousua`;
+        }
       }
       // C. VILP DHW Heating Interlock
       // Pause circulation while VILP heats DHW cylinder so water layers stay calm and floor heating resumes faster

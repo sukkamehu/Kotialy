@@ -92,8 +92,8 @@ class SterilizationService {
       enabled: apc.smart_sterilization_enabled !== false,
       min_interval_days: parseFloat(apc.sterilization_min_days || '7'),
       max_interval_days: parseFloat(apc.sterilization_max_days || '14'),
-      target_temp_c: parseFloat(apc.sterilization_target_c || '65'),
-      hold_duration_minutes: parseInt(apc.sterilization_hold_min || '10'),
+      target_temp_c: parseFloat(apc.sterilization_target_c || '60'),
+      hold_duration_minutes: parseInt(apc.sterilization_hold_min || '15'),
       last_completed_at: lastRun,
       days_since_last: parseFloat(((Date.now() - lastRun) / (24 * 3600 * 1000)).toFixed(1)),
     };
@@ -128,8 +128,8 @@ class SterilizationService {
     let reason = this.reason;
 
     if (isNativeSterActive && this.phase === 'IDLE') {
-      phase = 'HOLDING';
-      reason = 'Panasonicin viikkosterilointi käynnissä (lauantai-aamuyö · tavoite 65 °C)';
+      phase = currentDhwTemp != null && currentDhwTemp >= settings.target_temp_c - 0.5 ? 'HOLDING' : 'BOOSTING';
+      reason = `Panasonicin viikkosterilointi käynnissä (tavoite ${settings.target_temp_c} °C · pito ${settings.hold_duration_minutes} min)`;
     }
 
     return {
@@ -182,15 +182,15 @@ class SterilizationService {
 
     console.log(`[STERILIZATION] 🚀 Käynnistetään sterilointiohjelma: "${reason}" (Vesi: ${currentTemp}°C, Tavoite: ${settings.target_temp_c}°C)`);
 
-    if (currentTemp < 50) {
-      // Phase 1: Heat pump compressor pre-heating
+    if (currentTemp < 53) {
+      // Phase 1: Heat pump compressor pre-heating (COP ~3 up to 53 °C before touching electric heater)
       this.phase = 'PREHEATING';
-      this.reason = `Kompressorin esilämmitys (50–52 °C asti · nykyinen ${currentTemp}°C)`;
+      this.reason = `Kompressorin esilämmitys (53 °C asti · nykyinen ${currentTemp}°C)`;
       await this.sendHeishaCommands({ forceDhw: 1, dhwTemp: 55 });
     } else {
-      // Phase 2: Electric booster final heating to 65 °C via native SetForceSterilization
+      // Phase 2: Electric booster final heating to target_temp_c (default 60 °C) via native SetForceSterilization
       this.phase = 'BOOSTING';
-      this.reason = `Sähkövastus-loppunousu (65 °C tavoite · nykyinen ${currentTemp}°C)`;
+      this.reason = `Sähkövastus-loppunousu (${settings.target_temp_c} °C tavoite · nykyinen ${currentTemp}°C)`;
       await this.sendHeishaCommands({ forceSterilization: 1 });
     }
 
@@ -268,26 +268,37 @@ class SterilizationService {
     if (isNativeSterActive && !this.lastNativeSterState) {
       console.log(`[STERILIZATION] 🧼 Panasonicin sisäinen sterilointiohjelma käynnissä (lauantai-aamuyö / ajastus). Vesi nyt: ${currentTemp}°C`);
       this.nativeSterStartedAt = now;
+      this.nativeHoldStartedAt = null;
       this.lastNativeSterState = true;
       this.broadcastStatus();
     } else if (!isNativeSterActive && this.lastNativeSterState) {
       console.log(`[STERILIZATION] ✨ Panasonicin sisäinen sterilointiohjelma päättyi! Päivitetään viimeisimmän steriloinnin aikaleima.`);
       this.lastNativeSterState = false;
       this.nativeSterStartedAt = null;
+      this.nativeHoldStartedAt = null;
       db.updateState('dhw/sterilization/last_completed_at', String(now));
       db.updateState('dhw/sterilization/state', 'IDLE');
       this.broadcastStatus();
 
       notificationService.sendNotification({
         title: '✨ Legionellasterilointi suoritettu',
-        body: `Käyttövesi kävi ${currentTemp ? currentTemp + '°C' : '65°C'} (Panasonic-viikkopuhdistus).`,
+        body: `Käyttövesi kävi ${currentTemp ? currentTemp + '°C' : settings.target_temp_c + '°C'} (Panasonic-viikkopuhdistus).`,
         category: 'energy',
         importance: 'normal',
       }).catch(() => {});
     }
 
-    // If native sterilization is actively running, inhibit any Kotiäly sequence
-    if (isNativeSterActive) {
+    // If native sterilization is actively running while Kotiäly is IDLE, supervise 60 °C + hold_duration_minutes completion
+    if (isNativeSterActive && this.phase === 'IDLE') {
+      if (currentTemp !== null && currentTemp >= settings.target_temp_c - 0.5) {
+        if (!this.nativeHoldStartedAt) {
+          this.nativeHoldStartedAt = now;
+          console.log(`[STERILIZATION] 🎯 Native sterilointi saavutti ${currentTemp}°C (>= ${settings.target_temp_c}°C) — aloitetaan ${settings.hold_duration_minutes} min pito.`);
+        } else if (now - this.nativeHoldStartedAt >= (settings.hold_duration_minutes || 15) * 60 * 1000) {
+          console.log(`[STERILIZATION] ✅ Native sterilointi pitänyt ${settings.target_temp_c}°C ${settings.hold_duration_minutes} min — lähetetään SetForceSterilization=0 säästämään sähköä.`);
+          await this.sendHeishaCommands({ forceSterilization: 0 });
+        }
+      }
       return;
     }
 
@@ -302,12 +313,12 @@ class SterilizationService {
 
       if (currentTemp === null) return;
 
-      // Transition from PREHEATING to BOOSTING (once water reaches >= 50 °C)
+      // Transition from PREHEATING to BOOSTING (once water reaches >= 53 °C on compressor)
       if (this.phase === 'PREHEATING') {
-        if (currentTemp >= 50) {
+        if (currentTemp >= 53) {
           this.phase = 'BOOSTING';
           this.phaseStartedAt = now;
-          this.reason = `Sähkövastus-loppunousu (65 °C tavoite · nykyinen ${currentTemp}°C)`;
+          this.reason = `Sähkövastus-loppunousu (${settings.target_temp_c} °C tavoite · nykyinen ${currentTemp}°C)`;
           console.log(`[STERILIZATION] 📈 Esilämmitys valmis (${currentTemp}°C) -> Käynnistetään sterilointiohjelma (SetForceSterilization=1)`);
           await this.sendHeishaCommands({ forceSterilization: 1, forceDhw: 0 });
           this.broadcastStatus();
