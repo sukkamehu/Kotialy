@@ -1,6 +1,7 @@
 import { useState } from 'react';
+import { useVictron, useVictronOptimizer } from '../hooks/useVictron';
 
-type OperatingMode = 'solar_charge' | 'evening_discharge' | 'night_grid_charge' | 'blackout_eps' | 'standby';
+type DiagramMode = 'live' | 'night_charge' | 'day_discharge' | 'feed_in' | 'emergency_off';
 
 interface ComponentDetail {
   id: string;
@@ -17,261 +18,284 @@ interface ComponentDetail {
   installationNotes: string[];
 }
 
+function fmtW(w: number | null | undefined): string {
+  if (w == null || !isFinite(w)) return '—';
+  const abs = Math.abs(w);
+  if (abs >= 1000) return `${w < 0 ? '-' : ''}${(abs / 1000).toFixed(2)} kW`;
+  return `${Math.round(w)} W`;
+}
+
 export function BatteryDiagramPage() {
-  const [mode, setMode] = useState<OperatingMode>('solar_charge');
+  const { status: victron } = useVictron();
+  const { plan } = useVictronOptimizer();
+  const [mode, setMode] = useState<DiagramMode>('live');
   const [selectedComponent, setSelectedComponent] = useState<string | null>('inverter');
   const [activeSubTab, setActiveSubTab] = useState<'diagram' | 'cables' | 'ems_strategy'>('diagram');
+
+  // Derive live or simulated values for the schematic
+  const batt = victron?.battery;
+  const inv = victron?.inverter;
+  const grid = victron?.grid;
+  const sys = victron?.system;
+  const ess = victron?.ess;
+
+  const liveBattPower = batt?.power ?? 0; // >0 charging, <0 discharging
+  const liveGridPower = grid?.power ?? 0; // >0 buying, <0 exporting
+  const liveConsTotal = sys?.acConsumptionPower ?? 0;
+  const liveL1Cons = sys?.acConsumptionL1 ?? 0;
+  const liveL2Cons = sys?.acConsumptionL2 ?? 0;
+  const liveL3Cons = sys?.acConsumptionL3 ?? 0;
+  const liveSoc = batt?.soc ?? null;
+  const isEmergencyLive = Boolean(plan?.emergencyLock?.active || inv?.modeCode === 4);
+
+  const effectiveState = (() => {
+    if (mode === 'emergency_off' || (mode === 'live' && isEmergencyLive)) return 'emergency_off';
+    if (mode === 'night_charge') return 'charging';
+    if (mode === 'day_discharge') return 'discharging';
+    if (mode === 'feed_in') return 'feed_in';
+    if (liveBattPower > 80) return 'charging';
+    if (liveBattPower < -80) return liveGridPower < -150 ? 'feed_in' : 'discharging';
+    return 'idle';
+  })();
+
+  const dispGridW =
+    mode === 'live'
+      ? liveGridPower
+      : mode === 'night_charge'
+      ? 5400
+      : mode === 'day_discharge'
+      ? 50
+      : mode === 'feed_in'
+      ? -2400
+      : 1800;
+
+  const dispBattW =
+    mode === 'live'
+      ? liveBattPower
+      : mode === 'night_charge'
+      ? 3300
+      : mode === 'day_discharge'
+      ? -2600
+      : mode === 'feed_in'
+      ? -3600
+      : 0;
+
+  const dispConsW =
+    mode === 'live'
+      ? liveConsTotal
+      : mode === 'night_charge'
+      ? 1800
+      : mode === 'day_discharge'
+      ? 2550
+      : mode === 'feed_in'
+      ? 1100
+      : 1800;
+
+  const dispSoc =
+    mode === 'live'
+      ? liveSoc != null
+        ? `${Math.round(liveSoc)} %`
+        : '—'
+      : mode === 'night_charge'
+      ? '45 → 95 %'
+      : mode === 'day_discharge'
+      ? '85 → 20 %'
+      : mode === 'feed_in'
+      ? '90 → 35 %'
+      : 'OFF';
 
   const componentDetails: Record<string, ComponentDetail> = {
     grid: {
       id: 'grid',
-      title: 'Valtakunnan Jakeluverkko & Mittauskeskus',
-      code: 'MK / 3N~ 400V 50Hz',
+      title: 'Valtakunnan Verkko & Pääkeskus (Herrfors)',
+      code: 'PK / 3N~ 400V 3×35 A',
       category: 'Verkkoliityntä',
       icon: '🏛️',
-      voltage: '400 V AC (3-vaihe, TN-C-S / TN-S)',
-      protection: '3x35A gG/gL Pääsulakkeet',
-      cable: 'AXMK 4x25 / MCMK 4x16+16',
-      standards: 'SFS 6000, VBE2019 (Verkkoonliityntäehdot)',
-      description: 'Kiinteistön sähköliittymä jakeluverkkoon (Herrfors Verkko). Sähkön osto ja aurinkosähkön/akun ylijäämän myynti kaksisuuntaisesti.',
+      voltage: '400 V / 230 V AC (3-vaihe TN-C-S)',
+      protection: '3 × 35 A gG Pääsulakkeet',
+      cable: 'Liittymäkaapeli 3-vaihe',
+      standards: 'SFS 6000, Caruna / Herrfors verkkoliityntäehdot',
+      description:
+        'Kiinteistön 3 × 35 A pääsähköliittymä (max 24,15 kW, 8,05 kW / vaihe). 3-vaiheinen netotus (tuntinetotus / 15 min) laskee L1 + L2 + L3 summan yhteen, joten L1-vaiheelle syötetty akkuteho kumoaa L2- ja L3-vaiheiden kulutuksen.',
       specs: [
-        { label: 'Liittymäkoko', value: '3x35A (Liitäntäteho max 24.15 kW)' },
-        { label: 'Nimellisjännite', value: '400V / 230V ±10% 50 Hz' },
-        { label: 'Oikosulkuvirta Ik min', value: '> 250 A (Mitoitettu)' },
-        { label: 'Maadoitus', value: 'TN-S kiinteistössä, maadoituselektrodi perusmaadoituksena' },
+        { label: 'Liittymäkoko', value: '3 × 35 A (max 24,15 kW)' },
+        { label: 'Vaihekohtainen max', value: '8,05 kW (35 A / vaihe)' },
+        { label: '1-vaihe vientiraja (Caruna)', value: 'Max 16 A (~3,68 kW) mittarilla' },
+        { label: 'Live verkkomittari', value: fmtW(grid?.power) },
       ],
       installationNotes: [
-        'Pääsulakkeiden (3x35A) selektiivisyys huomioitava invertterin 3x20A/3x25A suojaukseen nähden.',
-        'Sähköyhtiölle toimitettava mikrotuotannon yleistietolomake ennen käyttöönottoa.',
+        'Kotiäly valvoo 2 sekunnin välein L1-mittarivirtaa ja rajoittaa viennin max 15,5 A:iin (~3,56 kW) mittarilla (L1-kotikuorman päälle saa syöttää enemmän).',
+        '3-vaihenetotuksella MultiPlus-II (L1) kattaa talon L2- ja L3-kuormat pitämällä 3-vaihesumman +50 W:ssa.',
       ],
     },
-    smart_meter: {
-      id: 'smart_meter',
-      title: 'Kaksisuuntainen Älymittari (Smart Meter)',
-      code: 'EM1 / RS485 Modbus RTU',
+    grid_meter: {
+      id: 'grid_meter',
+      title: 'Victron 3-vaiheinen Verkkomittari',
+      code: 'Grid Meter / Instance 30 (L1/L2/L3)',
       category: 'Mittaustekniikka',
       icon: '📊',
-      voltage: '3x230/400V AC',
-      protection: 'Johdonsuojakatkaisija B6A 3P (mittausjännite)',
-      cable: 'LiYCY 2x2x0.5mm² (Suojattu kierretty pari RS485)',
-      standards: 'EN 50470-1/3, MID-hyväksytty, Luokka B',
-      description: 'Asennetaan pääkytkimen jälkeen ennen kuormia. Mittaa reaaliaikaisen virran ja tehonsiirron suunnan vaiheittain (L1, L2, L3) virtamuuntimilla (CT 100A). Ohjaa invertterin nollasyöttöä ja akun latausta/purkua.',
+      voltage: '3 × 230 / 400 V AC',
+      protection: 'Pääkeskuksen syötössä ennen kuormia',
+      cable: 'RS485 / Ethernet → Venus OS',
+      standards: 'MID-hyväksytty 3-vaiheinen energiamittari',
+      description:
+        'Mittaa reaaliaikaisesti kunkin vaiheen (L1, L2, L3) tehon, virran ja jännitteen ja syöttää tiedon Venus OS:n ESS-säätösilmukalle. Mahdollistaa tarkan 3-vaihenetotuksen ja 16 A L1-vientisuojan.',
       specs: [
-        { label: 'Malli', value: 'Eastron SDM630MCT / Chint DTSU666' },
-        { label: 'Mittaustapa', value: '3x CT-virtamuuntimet (Split-core 100A/5A tai 100A/333mV)' },
-        { label: 'Väylänopeus', value: '9600 / 19200 baud, 8-N-1' },
-        { label: 'Vasteaika', value: '< 100 ms (Invertterin säätösilmukka)' },
+        { label: 'L1 (MultiPlus-vaihe)', value: `${fmtW(grid?.l1?.power)} · ${grid?.l1?.current?.toFixed(1) ?? '—'} A · ${grid?.l1?.voltage?.toFixed(0) ?? '—'} V` },
+        { label: 'L2-vaihe', value: `${fmtW(grid?.l2?.power)} · ${grid?.l2?.current?.toFixed(1) ?? '—'} A · ${grid?.l2?.voltage?.toFixed(0) ?? '—'} V` },
+        { label: 'L3-vaihe', value: `${fmtW(grid?.l3?.power)} · ${grid?.l3?.current?.toFixed(1) ?? '—'} A · ${grid?.l3?.voltage?.toFixed(0) ?? '—'} V` },
+        { label: 'Yhteensä (netto)', value: fmtW(grid?.power) },
       ],
       installationNotes: [
-        'Virtamuuntimien (CT) nuolen suunnan oltava ehdottomasti kohti kuormia (Grid -> Load).',
-        'RS485-kaapelin häiriösuojavaippa maadoitetaan VAIN invertterin päästä (maasilmukoiden esto).',
-        'Väylän molempiin päihin 120 Ω päätevastus tarvittaessa.',
-      ],
-    },
-    spd: {
-      id: 'spd',
-      title: 'Pääkeskuksen Ylijännitesuoja T1+T2',
-      code: 'SPD1 / Type 1+2 Combi',
-      category: 'Suojauslaitteet',
-      icon: '🛡️',
-      voltage: 'Uc = 275V / 400V AC',
-      protection: 'Etusulake max 125A gG tai suoraan pääkytkimen rinnalla',
-      cable: 'MK 10mm² / 16mm² Cu (lyhyt johdotus <0.5m)',
-      standards: 'SFS-EN 61643-11, SFS 6000-4-443',
-      description: 'Yhdistetty salamasuoja (T1, 10/350µs) ja ylijännitesuoja (T2, 8/20µs). Suojaa herkkää invertterielektroniikkaa, akkua ja lämpöpumpun piirikortteja salamaniskuilta ja kytkentäylijännitteiltä.',
-      specs: [
-        { label: 'Salamasyöksyvirta Iimp', value: '12.5 kA per napa (10/350 µs)' },
-        { label: 'Nimellissyöksyvirta In', value: '25 kA (8/20 µs)' },
-        { label: 'Suojaustaso Up', value: '≤ 1.5 kV' },
-        { label: 'Hälytyskosketin', value: 'Potentiaalivapaa vaihtokosketin Kotiälylle' },
-      ],
-      installationNotes: [
-        'Johtimien yhteenlaskettu pituus pääkiskolta maadoituskiskolle saa olla enintään 50 cm.',
-        'Vaihdettavat varistoripatruunat optisella vikatilailmaisimella.',
-      ],
-    },
-    ats: {
-      id: 'ats',
-      title: 'Verkonerotuskytkentä / Varavoimakytkin (ATS)',
-      code: 'ATS1 / 4P 40A / 63A',
-      category: 'Varavoimatekniikka',
-      icon: '🔀',
-      voltage: '400V AC 3P+N',
-      protection: 'Mekaanisesti & sähköisesti lukittu',
-      cable: 'MCMK 4x10+10 / XPJ 5G10',
-      standards: 'SFS 6000-5-551, SFS-EN 60947-6-1',
-      description: '4-napainen (katkaisee myös nollajohtimen!) kytkentälaite, joka varmistaa, että sähkökatkon aikana kiinteistön varavoimaverkko on 100% galvaanisesti erotettu valtakunnanverkosta. Estää hengenvaarallisen takasyötön pimeään verkkoon.',
-      specs: [
-        { label: 'Toimintatapa', value: 'Automaattinen kontaktori + Manuaalinen 1-0-2 ohituskytkin' },
-        { label: 'Kytkentäaika', value: 'Katkos < 20 ms (Invertterin sisäinen rele) / Ulkoinen ATS' },
-        { label: 'Napaisuus', value: '4P (L1, L2, L3, N) samanaikaisesti katkaiseva' },
-        { label: 'N-PE -siltaus katkolla', value: 'Invertterin maadoitusrele muodostaa TN-S saarekkeessa' },
-      ],
-      installationNotes: [
-        'Vaaditaan aina sähkölaitoksen ja turvallisuusmääräysten mukaan varavoimalaitteistoihin.',
-        'Manuaalinen ohituskytkin (Bypass) mahdollistaa invertterin huollon ilman talon sähkökatkoa.',
+        'Kaikki L1/L2/L3-tehot, virrat ja talon vaihekohtaiset kulutukset tallentuvat Kotiälyn SQLite-historiaan 60 s välein.',
       ],
     },
     inverter: {
       id: 'inverter',
-      title: '3-vaiheinen Hybridi-Invertteri (10–12 kW)',
-      code: 'INV1 / 3-Phase Hybrid Inverter',
-      category: 'Tehoelektroniikka',
+      title: 'Victron MultiPlus-II 48/5000/70-50',
+      code: 'VE.Bus 275 / 1-vaihe L1 (48 V DC)',
+      category: 'Invertteri / Laturi',
       icon: '⚡',
-      voltage: 'AC 400V 3N~ / DC PV 150–800V / DC Batt 40–60V (tai HV)',
-      protection: 'C25A 3P+N (Grid) & C20A 3P+N (EPS/Load), Type B RCD',
-      cable: 'Grid: XPJ 5G6 | EPS: XPJ 5G4/6 | Batt: 50mm² Cu | PV: Radox 6mm²',
-      standards: 'SFS-EN 50549-1, VDE-AR-N 4105, CE, IP65',
-      description: 'Järjestelmän sydän. Kaksisuuntainen 3-vaihe invertteri, jossa 2x MPPT aurinkopaneelisäädintä, korkeatehoinen akkulaturi/purkaja sekä itsenäinen EPS-varavoimalähtö saarekekäyttöön.',
+      voltage: 'AC 230 V (L1) ↔ DC 48 V (51,2 V nom.)',
+      protection: '25 A sulake (L1) · AC-in raja 24 A',
+      cable: 'AC L1: 25 A syöttö · DC: 50–70 mm² akkukiskoon',
+      standards: 'VDE-AR-N 4105, EN 50549-1, CE',
+      description:
+        'Kaksisuuntainen 1-vaiheinen invertteri/laturi kytkettynä L1-vaiheeseen. Lataa akkua halvimmilla yötunneilla (State 9 Keep Charged, ~3,3–3,7 kW) ja purkaa kalliilla päivä-/iltatunneilla kattaen talon L1+L2+L3 nettokulutuksen jopa 4,0 kW teholla.',
       specs: [
-        { label: 'Nimellisteho AC', value: '12 000 W (12 kW) jatkuva 3-vaihe' },
-        { label: 'EPS-varavoimateho', value: '12 kW jatkuva, huippu 18 kW (10 s)' },
-        { label: 'Akun lataus/purkuvirta', value: 'Max 240 A (48V LV) tai 50 A (HV)' },
-        { label: 'MPPT-tulot', value: '2 kpl itsenäisiä (2x 15A/20A, jännitealue 150–800 V)' },
-        { label: 'Tiedonsiirtoväylät', value: 'Modbus RS485 (Mittari), CAN-bus (BMS), WiFi/LAN (Kotiäly)' },
+        { label: 'Tila nyt', value: inv?.stateLabel || '—' },
+        { label: 'AC-in virtaraja', value: `${inv?.currentLimitA ?? 24} A (25 A sulake)` },
+        { label: 'Lataus / Purku max', value: `${plan?.config?.maxChargePowerW ?? 3700} W / ${plan?.config?.maxDischargePowerW ?? 4000} W` },
+        { label: 'ESS-tila', value: ess?.hub4ModeLabel || 'ESS Optimoitu (ilman BatteryLife)' },
+        { label: 'Hätäsammutus', value: 'Palo-/häkävaroittimesta Mode 4 (OFF) välittömästi' },
       ],
       installationNotes: [
-        'Asennetaan tekniseen tilaan palamattomalle seinälle, vapaa tila ympärillä vähintään 50 cm.',
-        'Sisäänrakennettu DC-kytkin aurinkopaneeleille.',
-        'Kotiäly ohjaa tehoasetuksia ja hinta-arbitraasia suoraan Modbus TCP / MQTT -väylän kautta.',
+        'Latauksessa käytetään BatteryLife State 9 (Keep Charged) → latautuu tasaisesti tasan 95 % / 100 % asti ilman 4–5 % hystereesipysähdystä.',
+        'Purussa PreventFeedback = 0 + AcPowerSetPoint = +50 W sallii L1-vaiheen netottaa L2- ja L3-kuormat nollaan.',
       ],
     },
     battery: {
       id: 'battery',
-      title: 'LiFePO4-Energiavarasto (15 kWh Akkupankki)',
-      code: 'BAT1 / 51.2V 300Ah (tai HV 200–400V)',
+      title: '2× 16S LiFePO4 -akkusto (32,2 kWh)',
+      code: 'BAT / 51,2 V · 628 Ah · UP16S01900012542',
       category: 'Energiavarasto',
       icon: '🔋',
-      voltage: '51.2 V DC (16S LiFePO4) tai High Voltage 200–400V',
-      protection: '2P DC 160A–200A NH00-sulake / Automaattierotin',
-      cable: 'ÖLFLEX Solar/Battery 50 mm² tai 70 mm² kaksinkertaisesti eristetty',
-      standards: 'UN38.3, IEC 62619, CE, VDE 2510-50',
-      description: 'Turvallinen litiumrautafosfaatti (LiFePO4) -kemia, jossa ei ole termisen karkaamisen tai tulipalon riskiä kuten vanhoissa litiumioniakuissa. Yli 6000 lataussykliä 80% kapasiteetin säilyvyydellä (15–20 vuoden elinikä).',
+      voltage: '51,2 V DC nimellisjännite (16S LiFePO4)',
+      protection: 'DC-pääsulake & BMS ylivirta-/lämpösuoja',
+      cable: '50–70 mm² kaksoiseristetty DC-kaapeli + CAN-väylä',
+      standards: 'UN38.3, IEC 62619, LiFePO4',
+      description:
+        'Kaksi rinnankytkettyä 16S LiFePO4 -akkumoduulia (yht. 628 Ah / 32,2 kWh). Turvallinen LFP-kemia, pitkä syklikesto (~6000 sykliä). Arkitavoite 10–95 % (~27,4 kWh) ja automaattinen 100 % BMS-balansointi 14 päivän välein.',
       specs: [
-        { label: 'Kapasiteetti', value: '15.36 kWh (300 Ah @ 51.2V)' },
-        { label: 'Käytettävä kapasiteetti', value: '13.8 kWh (90% DoD suositeltu)' },
-        { label: 'Jatkuva purkuteho', value: '10 kW (200 A @ 50V)' },
-        { label: 'Syklien määrä', value: '≥ 6000 sykliä (0.5C / 25°C)' },
-        { label: 'Hyötysuhde (Roundtrip)', value: '> 95%' },
+        { label: 'Varaustaso (SoC)', value: liveSoc != null ? `${liveSoc.toFixed(1)} %` : '—' },
+        { label: 'Live teho / virta', value: `${fmtW(batt?.power)} · ${batt?.current?.toFixed(1) ?? '—'} A` },
+        { label: 'Jännite / Lämpö', value: `${batt?.voltage?.toFixed(2) ?? '—'} V · ${batt?.temperature?.toFixed(1) ?? '—'} °C` },
+        { label: 'Kennoero (delta)', value: batt?.cellDeltaMv != null ? `${batt.cellDeltaMv} mV` : '—' },
+        { label: 'Kapasiteetti / SoH', value: `${batt?.installedCapacityAh ?? 628} Ah (32,2 kWh) · SoH ${batt?.soh ?? 100} %` },
       ],
       installationNotes: [
-        'Sijoitus lämpimään tilaan (+10°C ... +25°C), LiFePO4-akkua ei saa ladata alle 0°C lämpötilassa.',
-        'Akulle asennetaan erillinen 2-napainen DC-sulakekytkin (NH00 160A) molempiin napoihin (+ ja -).',
-        'Kaapelipituudet invertterille pidetään lyhyinä (< 2 m) jännitehäviön minimoimiseksi.',
+        'Kotiäly estää latauksen automaattisesti, jos akun lämpötila laskee alle +2 °C (LiFePO4 kylmäsuoja).',
+        'Automaattinen 100 % BMS-kalibrointi ajetaan 14 päivän välein halvimpaan yötuntiin.',
       ],
     },
-    bms: {
-      id: 'bms',
-      title: 'Akkuhallintajärjestelmä (BMS & Active Balancer)',
-      code: 'BMS1 / Smart CAN/RS485 BMS',
-      category: 'Akkuvalvonta',
-      icon: '🧠',
-      voltage: '48V–60V DC',
-      protection: 'Elektroninen ylijännite, alijännite, ylivirta & oikosulku',
-      cable: 'CAN-bus 120 Ω suojattu parikaapeli',
-      standards: 'ISO 26262 ASIL-C valmius, IEC 61508',
-      description: 'Valvoo jokaisen 16 yksittäisen LiFePO4-kennon jännitettä millivolttitarkkuudella, akuston lämpötiloja ja virtoja. Kommunikoi invertterin kanssa CAN-väylää pitkin ja säätää latausvirran dynaamisesti.',
-      specs: [
-        { label: 'Väyläyhteys', value: 'CAN-bus 2.0B (500 kbps) / RS485' },
-        { label: 'Aktiivitasapainotus', value: '1A–2A aktiivinen kondensaattoritasapainotus' },
-        { label: 'Lämpötila-anturit', value: '4 kpl kennoantureita + 1 kpl BMS-jäähdytysanturi' },
-        { label: 'Laukaisuajat', value: 'Oikosulku < 300 µs, Ylivirta < 10 ms' },
-      ],
-      installationNotes: [
-        'Katkaisee latauksen automaattisesti jos kennolämpötila < 0°C tai > 55°C.',
-        'Katkaisee purun jos yksittäinen kennojännite putoaa alle 2.60 V (suojaa syväpurkaukselta).',
-      ],
-    },
-    backup_panel: {
-      id: 'backup_panel',
-      title: 'Kriittiset Kuormat (EPS-Varavoimakeskus)',
-      code: 'RK-EPS / Varavoimaryhmäkeskus',
-      category: 'Sähkönjakelu',
-      icon: '💡',
-      voltage: '400V 3N~ 50 Hz (Invertterin EPS-lähdöstä)',
-      protection: 'Vikavirtasuojat 30mA Type A, Johdonsuojat B10A/C16A',
-      cable: 'MMJ 3x1.5 / MMJ 3x2.5 / MMJ 5x2.5',
-      standards: 'SFS 6000-7-710 / 5-551',
-      description: 'Ryhmäkeskus kiinteistön tärkeimmille sähkölaitteille, jotka pidetään päällä sähkökatkon sattuessa. Saa virran invertterin EPS-portista ilman katkoa (<20ms vaihtoaika).',
-      specs: [
-        { label: 'Syöttöteho max', value: '12 kW (Invertterin EPS-kapasiteetti)' },
-        { label: '1. Kriittinen kuorma', value: 'Panasonic VILP ohjaus & kiertovesipumput (Lämmitys)' },
-        { label: '2. Kriittinen kuorma', value: 'Kotiäly-palvelin, kuitumuunnin, reititin, valvonta' },
-        { label: '3. Kriittinen kuorma', value: 'Keittiön kylmälaitteet (Jääkaappi, pakastin)' },
-        { label: '4. Kriittinen kuorma', value: 'Talon perusvalaistus & hätäpistorasioita' },
-      ],
-      installationNotes: [
-        'EPS-keskuksen nollakisko (N) on saarekkeessa pidettävä erillään valtakunnanverkon nollasta.',
-        'Keskukseen EI kytketä suuria ei-kriittisiä tehoja (kuten sauna tai autonlataus).',
-      ],
-    },
-    normal_loads: {
-      id: 'normal_loads',
-      title: 'Ei-kriittiset Suurkuormat (Pääkeskuksen Grid-puoli)',
-      code: 'PK-Grid / Suurkuormat',
-      category: 'Sähkönjakelu',
-      icon: '🔌',
-      voltage: '400V 3N~ 50Hz',
-      protection: 'C16A–C20A 3P johdonsuojat',
-      cable: 'MMJ 5x2.5 / MMJ 5x4 / MCMK 4x6+6',
-      standards: 'SFS 6000',
-      description: 'Laitteet, jotka saavat normaalitilassa sähköä verkosta, auringosta tai akusta, mutta jotka KATKAISTAAN sähkökatkon aikana akun säästämiseksi.',
-      specs: [
-        { label: 'Sähkökiuas', value: '9.0 kW (3-vaihe, kuormittaisi akun tyhjäksi 1.5 tunnissa)' },
-        { label: 'Sähköauton latausasema', value: '11.0 kW (3x16A EVSE, ohjataan Kotiälyn APC:llä)' },
-        { label: 'VILP Tehovastukset', value: '9.0 kW (Aquarea sisäinen varalämmitin katkaistaan)' },
-      ],
-      installationNotes: [
-        'Kytketty verkkopuolelle ennen ATS-erotuskytkintä, joten ne putoavat automaattisesti pois katkolla.',
-      ],
-    },
-    pv_solar: {
-      id: 'pv_solar',
-      title: 'Aurinkosähköjärjestelmä (PV-paneelikenttä)',
-      code: 'PV1 & PV2 / DC Solar Arrays',
-      category: 'Uusiutuva Tuotanto',
-      icon: '☀️',
-      voltage: 'DC 350V–600V (String-jännite)',
-      protection: 'DC-turvakytkimet 1000V 25A + DC Ylijännitesuoja T2',
-      cable: 'Radox / KBE Solar 6 mm² UV-suojattu kaksoiseristetty',
-      standards: 'SFS 6000-7-712, IEC 62548',
-      description: 'Kaksi itsenäistä aurinkopaneeliketjua (stringiä). Ketju 1 suunnattu aamuaurinkoon (Itä/Kaakko) ja Ketju 2 iltapäiväaurinkoon (Länsi/Lounas) tasaisen tuotantoprofiilin saamiseksi.',
-      specs: [
-        { label: 'Kokonaisteho WP', value: '10–12 kWp (esim. 24–28 kpl 430W TopCon-paneeleita)' },
-        { label: 'String 1 (Itä)', value: '12–14 paneelia sarjassa (~500V DC)' },
-        { label: 'String 2 (Länsi)', value: '12–14 paneelia sarjassa (~500V DC)' },
-        { label: 'Tuottoarvio', value: '~9 500 – 11 000 kWh / vuosi' },
-      ],
-      installationNotes: [
-        'DC-kaapelit vedetään metallisessa suojaputkessa sisätiloissa paloturvallisuuden takaamiseksi.',
-        'Katolle ja tekniseen tilaan asennetaan lakisääteiset varoituskilvet "Varoitus: Aurinkosähkölaitteisto DC".',
-      ],
-    },
-    kotialy_ems: {
-      id: 'kotialy_ems',
-      title: 'Kotiäly EMS -Älyohjaus & Pörssisähköoptimointi',
-      code: 'KOTIALY / AI Energy Manager',
-      category: 'Älyohjaus',
+    venus_kotialy: {
+      id: 'venus_kotialy',
+      title: 'Victron Venus OS & Kotiäly ESS-optimoija',
+      code: '192.168.68.84 (MQTTS) ↔ Kotiäly Bellman DP',
+      category: 'Älyohjaus & Valvonta',
       icon: '🤖',
-      voltage: 'Ethernet LAN / Modbus TCP / MQTT',
-      protection: 'Ohjelmistollinen rajapinta + Watchdog',
-      cable: 'CAT6 UTP / Modbus RTU',
-      standards: 'IEEE 802.3, REST API, MQTT v5',
-      description: 'Kotiäly-palvelin toimii kiinteistön älykkäänä energianhallintana (EMS). Se yhdistää Nordpool-pörssisähkön hintaennusteet, sääennusteen, VILP-lämmitystarpeen ja akuston tilan (SoC) optimoidakseen sähkökustannukset minimiin.',
+      voltage: 'Paikallinen MQTTS (portti 8883) + VRM Cloud',
+      protection: 'Palo-/häkävaroittimien hätäsammutuslukko + 16 A L1-suoja',
+      cable: 'LAN Ethernet + CAN-bus (BMS) + VE.Bus (MultiPlus)',
+      standards: 'MQTTS TLS, Nord Pool FI 15 min, VRM ML + MET',
+      description:
+        'Kotiäly laskee 60 s välein globaalisti optimaalisen 24–48 h lataus-/purkusuunnitelman (Bellman DP) Nord Poolin 15 min hinnoilla, Herrforsin yö-/päiväsiirrolla ja VRM/MET-kuormaennusteella.',
       specs: [
-        { label: 'Arbitraasistrategia', value: 'Lataa halvimmilla tunneilla (< 3 snt) -> Pura kalliilla tunneilla (> 10 snt)' },
-        { label: 'Peak Shaving', value: 'Leikkaa kiinteistön tehohuiput akun avulla alle 5 kW' },
-        { label: 'VILP-synkronointi', value: 'Kun akku on 95% täynnä, ylijäämä ajetaan puskurivaraajaan ja LKV:hen' },
-        { label: 'Storm Mode', value: 'Myrskyvaroituksessa akku ladataan ennakkoon 100% katkovaralle' },
+        { label: 'Optimoijan tila', value: plan?.execution?.state || '—' },
+        { label: 'Nykytunnin päätös', value: plan?.currentDirective?.actionLabel || '—' },
+        { label: 'Purun min. pörssiraja', value: `${plan?.config?.minDischargeSpotCents ?? 5.5} snt/kWh (sis. ALV)` },
+        { label: 'Kulumiskustannus / RTE', value: `${plan?.config?.batteryWearCentsKwh ?? 1.2} snt/kWh · ${Math.round((plan?.config?.roundTripEfficiency ?? 0.85) * 100)} %` },
       ],
       installationNotes: [
-        'Kommunikoi suoraan hybridi-invertterin Modbus TCP / RTU -rekistereiden kanssa paikallisesti.',
-        'Ei pilviriippuvuutta – optimointi toimii täysin itsenäisesti palvelimella.',
+        'Tuya-palo-/häkävaroittimet (Akkuhuone & Tekninen) valvotaan 30 s välein: hälytys sammuttaa heti MultiPlus-II:n (Mode 4 OFF) ja Saunan.',
+        'Kaikki asetukset ja tietokanta varmuuskopioidaan 2× vrk Cloudflare R2 -pilveen.',
+      ],
+    },
+    safety: {
+      id: 'safety',
+      title: 'Palo- & Häkäsuojaus (Hätäsammutus)',
+      code: 'SmartLife / Tuya: Akkuhuone & Tekninen',
+      category: 'Turvajärjestelmä',
+      icon: '🔥',
+      voltage: 'Paristokäyttöiset palo-/häkävaroittimet (30 s valvonta)',
+      protection: 'Automaattinen hätäsammutus: MultiPlus Mode 4 OFF + Sauna OFF',
+      cable: 'Tuya IoT 30 s batch-valvonta → Kotiäly → Venus OS & Sauna LAN',
+      standards: 'Lukittuva hätäsammutus (vaatii manuaalisen kuittauksen)',
+      description:
+        'Akkuhuoneen ja teknisen tilan palo-/häkävaroittimet on kytketty suoraan Kotiälyn hätäsammutuslogiikkaan. Hälytyksen sattuessa akkujärjestelmä ja sauna sammuvat välittömästi ja kriittinen push-hälytys lähtee puhelimeen.',
+      specs: [
+        { label: 'Valvotut tilat', value: 'Akkuhuone & Tekninen (+ tulevat ywbj/cobj)' },
+        { label: 'Toimenpide 1', value: 'MultiPlus-II Mode = 4 (OFF) + tehorajat 0 W' },
+        { label: 'Toimenpide 2', value: 'Sauna välittömästi POIS + käynnistyksen esto' },
+        { label: 'Lukon tila nyt', value: isEmergencyLive ? '🚨 HÄTÄSAMMUTUS AKTIIVINEN' : '✅ Normaali (valmiudessa)' },
+      ],
+      installationNotes: [
+        'Hätäsammutus lukittuu pysyvästi tietokantaan, jotta järjestelmä ei käynnisty uudelleen sähkökatkon tai uudelleenkäynnistyksen jälkeen ennen kuittausta.',
+      ],
+    },
+    loads_3ph: {
+      id: 'loads_3ph',
+      title: 'Kiinteistön 3-vaihekuormat (L1 / L2 / L3)',
+      code: 'L1 + L2 + L3 · VILP, Sauna, Varastot, Taloussähkö',
+      category: 'Sähkönjakelu',
+      icon: '🏠',
+      voltage: '400 V 3N~ / 230 V',
+      protection: 'Pääkeskuksen ryhmäjohdonsuojat & vikavirtasuojat',
+      cable: '3-vaihe- ja 1-vaihe-ryhmäjohdot',
+      standards: 'SFS 6000',
+      description:
+        'Kaikki talon kuormat jakautuvat kolmelle vaiheelle. 3-vaihenetotuksen ansiosta L1-vaiheella oleva MultiPlus-II pystyy kattamaan myös L2- ja L3-kuormat (esim. VILP ja Pikkuvaraston lämmitin) aina 4,0 kW tehoon asti.',
+      specs: [
+        { label: 'L1 kulutus nyt', value: fmtW(liveL1Cons) },
+        { label: 'L2 kulutus nyt', value: fmtW(liveL2Cons) },
+        { label: 'L3 kulutus nyt', value: fmtW(liveL3Cons) },
+        { label: 'Yhteensä nyt', value: fmtW(liveConsTotal) },
+        { label: 'Suurimmat kuormat', value: 'Panasonic 12 kW VILP (3-v), Sauna (3-v), Pikkuvarasto (L3), Isovarasto' },
+      ],
+      installationNotes: [
+        'Panasonic WH-MXC12J9E8 on 3-vaihekone (400 V 3N~) ja jakaa kuormansa tasaisesti kaikille kolmelle vaiheelle.',
+      ],
+    },
+    solar_option: {
+      id: 'solar_option',
+      title: 'Laajennusoptio: Aurinkopaneelit + SmartSolar MPPT',
+      code: 'OPTIO / DC-kytkentä 48 V akkukiskoon (Ei vielä asennettu)',
+      category: 'Tulevaisuuden laajennus',
+      icon: '☀️',
+      voltage: 'DC 178–222 V (5S3P) → 48 V DC akkukisko',
+      protection: 'DC-turvakytkin + T2 SPD + 125 A MEGA-sulake',
+      cable: '6 mm² solar-kaapeli + VE.Direct → Venus OS',
+      standards: 'SFS 6000-7-712',
+      description:
+        '48 V akkukiskoon voidaan lisätä suoraan DC-kytketty Victron SmartSolar MPPT 250/100 + esim. 15 × 445 W (6,7 kWp, 5S3P) paneelisto ilman erillistä AC-invertteriä (~97 % lataushyötysuhde akkuun, takaisinmaksu ~6,6 v).',
+      specs: [
+        { label: 'Tila', value: 'Valmius (ei asennettu)' },
+        { label: 'Suositeltu säädin', value: 'Victron SmartSolar MPPT 250/100-Tr' },
+        { label: 'Optimaalinen kenttä', value: '15 × 445 W (6,7 kWp, 5S3P)' },
+        { label: 'Kotiäly-tuki', value: 'VRM aurinkoennuste & miinushintaleikkuri valmiina' },
+      ],
+      installationNotes: [
+        'Ei vaadi muutoksia MultiPlus-II:een tai pääkeskukseen — kytketään suoraan 48 V DC-kiskoon ja Venus OS:ään.',
       ],
     },
   };
 
   const selectedInfo = selectedComponent ? componentDetails[selectedComponent] : null;
+
+  const isCharging = effectiveState === 'charging';
+  const isDischarging = effectiveState === 'discharging';
+  const isFeedIn = effectiveState === 'feed_in';
+  const isEmergency = effectiveState === 'emergency_off';
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 20, marginBottom: 36 }}>
@@ -279,10 +303,10 @@ export function BatteryDiagramPage() {
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 14 }}>
         <div>
           <h2 style={{ fontSize: '1.45rem', fontWeight: 800, margin: 0, color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: 10 }}>
-            <span>🔋</span> Akkukytkentäjärjestelmän Täydellinen Sähkökaavio
+            <span>📐</span> Sähkö- ja akkukaavio (Todellinen asennus)
           </h2>
           <div style={{ fontSize: '0.84rem', color: 'var(--text-muted)', marginTop: 3 }}>
-            3-vaiheinen 400V TN-S päävirtakaavio, 12 kW hybridi-invertteri, 15 kWh LiFePO4 -energiavarasto, ATS-erotus & kriittiset varavoimakuormat
+            3×35 A pääkeskus · 3-vaihe verkkomittari · Victron MultiPlus-II 48/5000 (L1, 25 A) · 32,2 kWh LiFePO4 (628 Ah) · Palo-/häkähätäsammutus
           </div>
         </div>
 
@@ -312,7 +336,6 @@ export function BatteryDiagramPage() {
               display: 'flex',
               alignItems: 'center',
               gap: 6,
-              transition: 'all 0.15s ease',
             }}
           >
             <span>⚡</span> Päävirtakaavio
@@ -332,10 +355,9 @@ export function BatteryDiagramPage() {
               display: 'flex',
               alignItems: 'center',
               gap: 6,
-              transition: 'all 0.15s ease',
             }}
           >
-            <span>📋</span> Kaapeli- & Mitoitustaulukko
+            <span>📋</span> Mitoitus & Suojaukset
           </button>
           <button
             type="button"
@@ -352,17 +374,16 @@ export function BatteryDiagramPage() {
               display: 'flex',
               alignItems: 'center',
               gap: 6,
-              transition: 'all 0.15s ease',
             }}
           >
-            <span>🤖</span> Kotiäly EMS -Älyohjaus
+            <span>🤖</span> Kotiäly ESS -Logiikka
           </button>
         </div>
       </div>
 
       {activeSubTab === 'diagram' && (
         <>
-          {/* Mode Selector Pill Bar */}
+          {/* Mode Selector Bar (Live by default!) */}
           <div
             className="card"
             style={{
@@ -376,821 +397,344 @@ export function BatteryDiagramPage() {
           >
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
               <div style={{ fontSize: '0.8rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-                Simuloi energiavirtaa eri toimintatiloissa:
+                Kaavion näkymätila:
               </div>
               <div style={{ fontSize: '0.78rem', color: '#34d399', display: 'flex', alignItems: 'center', gap: 6 }}>
-                <span className="live-dot" /> Klikkaa kaavion komponentteja nähdäksesi tarkat kytkentätiedot
+                <span className="live-dot" /> Klikkaa komponentteja nähdäksesi todelliset tekniset tiedot
               </div>
             </div>
 
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-              <button
-                type="button"
-                onClick={() => setMode('solar_charge')}
-                style={{
-                  padding: '8px 14px',
-                  borderRadius: 10,
-                  fontSize: 12,
-                  fontWeight: 600,
-                  cursor: 'pointer',
-                  border: mode === 'solar_charge' ? '1px solid #34d399' : '1px solid rgba(255,255,255,0.08)',
-                  background: mode === 'solar_charge' ? 'rgba(52, 211, 153, 0.2)' : 'rgba(255,255,255,0.03)',
-                  color: mode === 'solar_charge' ? '#34d399' : 'var(--text-secondary)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 6,
-                  transition: 'all 0.15s ease',
-                }}
-              >
-                <span>☀️</span> Aurinko tuottaa & Lataa akkua
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setMode('evening_discharge')}
-                style={{
-                  padding: '8px 14px',
-                  borderRadius: 10,
-                  fontSize: 12,
-                  fontWeight: 600,
-                  cursor: 'pointer',
-                  border: mode === 'evening_discharge' ? '1px solid #38bdf8' : '1px solid rgba(255,255,255,0.08)',
-                  background: mode === 'evening_discharge' ? 'rgba(56, 189, 248, 0.2)' : 'rgba(255,255,255,0.03)',
-                  color: mode === 'evening_discharge' ? '#38bdf8' : 'var(--text-secondary)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 6,
-                  transition: 'all 0.15s ease',
-                }}
-              >
-                <span>🌙</span> Iltapurku taloon (Kallis pörssitunti)
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setMode('night_grid_charge')}
-                style={{
-                  padding: '8px 14px',
-                  borderRadius: 10,
-                  fontSize: 12,
-                  fontWeight: 600,
-                  cursor: 'pointer',
-                  border: mode === 'night_grid_charge' ? '1px solid #fbbf24' : '1px solid rgba(255,255,255,0.08)',
-                  background: mode === 'night_grid_charge' ? 'rgba(251, 191, 36, 0.2)' : 'rgba(255,255,255,0.03)',
-                  color: mode === 'night_grid_charge' ? '#fbbf24' : 'var(--text-secondary)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 6,
-                  transition: 'all 0.15s ease',
-                }}
-              >
-                <span>⚡</span> Yölataus verkosta (Halpa pörssitunti)
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setMode('blackout_eps')}
-                style={{
-                  padding: '8px 14px',
-                  borderRadius: 10,
-                  fontSize: 12,
-                  fontWeight: 600,
-                  cursor: 'pointer',
-                  border: mode === 'blackout_eps' ? '1px solid #ef4444' : '1px solid rgba(255,255,255,0.08)',
-                  background: mode === 'blackout_eps' ? 'rgba(239, 68, 68, 0.25)' : 'rgba(255,255,255,0.03)',
-                  color: mode === 'blackout_eps' ? '#f87171' : 'var(--text-secondary)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 6,
-                  transition: 'all 0.15s ease',
-                }}
-              >
-                <span>🚨</span> Sähkökatko & Varavoima (EPS Saareke)
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setMode('standby')}
-                style={{
-                  padding: '8px 14px',
-                  borderRadius: 10,
-                  fontSize: 12,
-                  fontWeight: 600,
-                  cursor: 'pointer',
-                  border: mode === 'standby' ? '1px solid #94a3b8' : '1px solid rgba(255,255,255,0.08)',
-                  background: mode === 'standby' ? 'rgba(148, 163, 184, 0.2)' : 'rgba(255,255,255,0.03)',
-                  color: mode === 'standby' ? '#cbd5e1' : 'var(--text-secondary)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 6,
-                  transition: 'all 0.15s ease',
-                }}
-              >
-                <span>⏸️</span> Valmiustila (Standby / Bypass)
-              </button>
+              {[
+                { id: 'live' as DiagramMode, icon: '🔴', label: 'Live-anturitila (Reaaliaikainen)', color: '#4ade80' },
+                { id: 'night_charge' as DiagramMode, icon: '⚡', label: 'Simuloi: Yölataus (State 9)', color: '#fbbf24' },
+                { id: 'day_discharge' as DiagramMode, icon: '🏠', label: 'Simuloi: 3-vaihenetotus (Purku)', color: '#38bdf8' },
+                { id: 'feed_in' as DiagramMode, icon: '💸', label: 'Simuloi: Myynti verkkoon (max 16 A)', color: '#c084fc' },
+                { id: 'emergency_off' as DiagramMode, icon: '🔥', label: 'Simuloi: Palohätäsammutus', color: '#f87171' },
+              ].map((b) => (
+                <button
+                  key={b.id}
+                  type="button"
+                  onClick={() => setMode(b.id)}
+                  style={{
+                    padding: '7px 13px',
+                    borderRadius: 10,
+                    fontSize: 12,
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                    border: mode === b.id ? `1px solid ${b.color}` : '1px solid rgba(255,255,255,0.08)',
+                    background: mode === b.id ? `${b.color}24` : 'rgba(255,255,255,0.03)',
+                    color: mode === b.id ? b.color : 'var(--text-secondary)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 6,
+                  }}
+                >
+                  <span>{b.icon}</span> {b.label}
+                </button>
+              ))}
             </div>
           </div>
 
-          {/* Interactive Schematic Area + Inspector Sidebar */}
-          <div style={{ display: 'grid', gridTemplateColumns: selectedComponent ? 'minmax(0, 1fr) 380px' : '1fr', gap: 16 }}>
-            {/* SVG Canvas Card */}
+          {/* Interactive Schematic + Inspector Sidebar */}
+          <div style={{ display: 'grid', gridTemplateColumns: selectedComponent ? 'minmax(0, 1fr) 360px' : '1fr', gap: 16 }}>
             <div
               className="card"
               style={{
-                padding: '20px 16px',
+                padding: '18px 14px',
                 background: 'radial-gradient(ellipse at 50% 30%, rgba(15, 23, 42, 0.98), rgba(8, 12, 22, 1))',
                 border: '1px solid rgba(255,255,255,0.12)',
-                boxShadow: '0 20px 50px rgba(0,0,0,0.5)',
                 overflowX: 'auto',
-                position: 'relative',
               }}
             >
-              <div style={{ minWidth: 920, width: '100%' }}>
-                <svg viewBox="0 0 1020 620" width="100%" height="620" style={{ overflow: 'visible', userSelect: 'none' }}>
+              <div style={{ minWidth: 880, width: '100%' }}>
+                <svg viewBox="0 0 1000 580" width="100%" height="580" style={{ overflow: 'visible', userSelect: 'none' }}>
                   <defs>
-                    {/* Glowing Filters */}
-                    <filter id="glowGreen" x="-20%" y="-20%" width="140%" height="140%">
-                      <feGaussianBlur stdDeviation="3.5" result="blur" />
-                      <feComposite in="SourceGraphic" in2="blur" operator="over" />
+                    <filter id="glowG" x="-20%" y="-20%" width="140%" height="140%">
+                      <feGaussianBlur stdDeviation="3" result="b" />
+                      <feComposite in="SourceGraphic" in2="b" operator="over" />
                     </filter>
-                    <filter id="glowBlue" x="-20%" y="-20%" width="140%" height="140%">
-                      <feGaussianBlur stdDeviation="3.5" result="blur" />
-                      <feComposite in="SourceGraphic" in2="blur" operator="over" />
-                    </filter>
-                    <filter id="glowYellow" x="-20%" y="-20%" width="140%" height="140%">
-                      <feGaussianBlur stdDeviation="3.5" result="blur" />
-                      <feComposite in="SourceGraphic" in2="blur" operator="over" />
-                    </filter>
-                    <filter id="glowRed" x="-20%" y="-20%" width="140%" height="140%">
-                      <feGaussianBlur stdDeviation="3.5" result="blur" />
-                      <feComposite in="SourceGraphic" in2="blur" operator="over" />
-                    </filter>
-
-                    {/* Component Box Gradients */}
-                    <linearGradient id="inverterGrad" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" stopColor="#1e293b" />
-                      <stop offset="100%" stopColor="#0f172a" />
-                    </linearGradient>
-
-                    <linearGradient id="batteryGrad" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" stopColor="#064e3b" stopOpacity="0.8" />
-                      <stop offset="100%" stopColor="#022c22" stopOpacity="0.95" />
-                    </linearGradient>
-
-                    <linearGradient id="solarGrad" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" stopColor="#78350f" stopOpacity="0.8" />
-                      <stop offset="100%" stopColor="#451a03" stopOpacity="0.95" />
-                    </linearGradient>
                   </defs>
 
-                  {/* ─── ELECTRICAL ZONES / BOUNDARY BOXES ─── */}
-                  {/* Zone 1: Sähköliittymä & Pääkeskus */}
-                  <rect x="20" y="30" width="260" height="560" rx="14" fill="rgba(255,255,255,0.015)" stroke="rgba(56, 189, 248, 0.2)" strokeDasharray="5 5" />
-                  <text x="35" y="55" fill="#38bdf8" fontSize="11" fontWeight="800" letterSpacing="0.08em">ZONE 1: PÄÄKESKUS (PK) & VERKKO</text>
+                  {/* ─── 3 ZONES ─── */}
+                  <rect x="16" y="20" width="265" height="540" rx="14" fill="rgba(56,189,248,0.02)" stroke="rgba(56,189,248,0.22)" strokeDasharray="5 5" />
+                  <text x="30" y="42" fill="#38bdf8" fontSize="11" fontWeight="800" letterSpacing="0.06em">ZONE 1: PÄÄKESKUS (3×35 A)</text>
 
-                  {/* Zone 2: Tekninen Tila (Invertteri & Akku) */}
-                  <rect x="300" y="30" width="420" height="560" rx="14" fill="rgba(16, 185, 129, 0.02)" stroke="rgba(16, 185, 129, 0.25)" strokeDasharray="5 5" />
-                  <text x="315" y="55" fill="#34d399" fontSize="11" fontWeight="800" letterSpacing="0.08em">ZONE 2: TEKNINEN TILA (HYBRIDI & AKKU)</text>
+                  <rect x="300" y="20" width="405" height="540" rx="14" fill="rgba(16,185,129,0.025)" stroke="rgba(16,185,129,0.25)" strokeDasharray="5 5" />
+                  <text x="314" y="42" fill="#34d399" fontSize="11" fontWeight="800" letterSpacing="0.06em">ZONE 2: AKKUHUONE (VICTRON ESS · L1)</text>
 
-                  {/* Zone 3: Kuormat (EPS Varavoima & Suurkuormat) */}
-                  <rect x="740" y="30" width="260" height="560" rx="14" fill="rgba(245, 158, 11, 0.015)" stroke="rgba(245, 158, 11, 0.2)" strokeDasharray="5 5" />
-                  <text x="755" y="55" fill="#fbbf24" fontSize="11" fontWeight="800" letterSpacing="0.08em">ZONE 3: KIINTEISTÖN KUORMAT</text>
+                  <rect x="724" y="20" width="260" height="540" rx="14" fill="rgba(245,158,11,0.02)" stroke="rgba(245,158,11,0.22)" strokeDasharray="5 5" />
+                  <text x="738" y="42" fill="#fbbf24" fontSize="11" fontWeight="800" letterSpacing="0.06em">ZONE 3: TALON KUORMAT (L1/L2/L3)</text>
 
-                  {/* ─── POWER FLOW LINES (WIRES) ─── */}
-
-                  {/* 1. Grid -> Smart Meter -> ATS */}
-                  <path
-                    d="M 150 140 L 150 200 L 150 260"
-                    stroke="#475569"
-                    strokeWidth="8"
-                    strokeLinecap="round"
-                    fill="none"
-                  />
-                  {(mode === 'solar_charge' || mode === 'night_grid_charge' || mode === 'standby') && (
+                  {/* ─── POWER FLOW WIRES ─── */}
+                  {/* 1. Grid -> Grid Meter */}
+                  <path d="M 148 140 L 148 195" stroke="#475569" strokeWidth="8" fill="none" />
+                  {!isEmergency && Math.abs(dispGridW) > 30 && (
                     <path
-                      d="M 150 140 L 150 200 L 150 260"
-                      stroke={mode === 'night_grid_charge' ? '#fbbf24' : '#38bdf8'}
+                      d="M 148 140 L 148 195"
+                      stroke={dispGridW < 0 ? '#c084fc' : isCharging ? '#fbbf24' : '#38bdf8'}
                       strokeWidth="3.5"
                       fill="none"
-                      className="pipe-flow-active"
-                      filter="url(#glowBlue)"
+                      className={dispGridW < 0 ? 'pipe-flow-reverse' : 'pipe-flow-active'}
+                      filter="url(#glowG)"
                     />
                   )}
 
-                  {/* 2. ATS -> Inverter AC GRID Port */}
-                  <path
-                    d="M 150 300 L 150 340 L 360 340 L 360 270"
-                    stroke="#475569"
-                    strokeWidth="8"
-                    strokeLinejoin="round"
-                    fill="none"
-                  />
-                  {mode !== 'blackout_eps' && (
+                  {/* 2. Grid Meter -> MultiPlus-II (L1 25A) */}
+                  <path d="M 260 245 L 335 245" stroke="#475569" strokeWidth="8" fill="none" />
+                  {!isEmergency && (isCharging || isDischarging || isFeedIn) && (
                     <path
-                      d="M 150 300 L 150 340 L 360 340 L 360 270"
-                      stroke={mode === 'night_grid_charge' ? '#fbbf24' : mode === 'evening_discharge' ? '#34d399' : '#38bdf8'}
+                      d="M 260 245 L 335 245"
+                      stroke={isCharging ? '#fbbf24' : isFeedIn ? '#c084fc' : '#34d399'}
                       strokeWidth="3.5"
-                      strokeLinejoin="round"
                       fill="none"
-                      className={mode === 'evening_discharge' ? 'pipe-flow-reverse' : 'pipe-flow-active'}
-                      filter="url(#glowGreen)"
+                      className={isCharging ? 'pipe-flow-active' : 'pipe-flow-reverse'}
+                      filter="url(#glowG)"
                     />
                   )}
+                  <text x="297" y="234" fill="#94a3b8" fontSize="10" fontWeight="700" textAnchor="middle">L1 · 25A</text>
 
-                  {/* 3. Inverter EPS Backup Port -> ATS Varavoimatulo -> EPS Keskus */}
-                  <path
-                    d="M 470 270 L 470 380 L 760 380 L 760 250"
-                    stroke="#475569"
-                    strokeWidth="8"
-                    strokeLinejoin="round"
-                    fill="none"
-                  />
-                  {(mode === 'blackout_eps' || mode === 'evening_discharge' || mode === 'solar_charge') && (
+                  {/* 3. Grid Meter -> House 3-phase loads (L1/L2/L3) */}
+                  <path d="M 148 310 L 148 355 L 744 355 L 744 260" stroke="#475569" strokeWidth="7" strokeLinejoin="round" fill="none" />
+                  {dispConsW > 30 && (
                     <path
-                      d="M 470 270 L 470 380 L 760 380 L 760 250"
-                      stroke={mode === 'blackout_eps' ? '#ef4444' : '#34d399'}
-                      strokeWidth="4"
-                      strokeLinejoin="round"
-                      fill="none"
-                      className="pipe-flow-active"
-                      filter={mode === 'blackout_eps' ? 'url(#glowRed)' : 'url(#glowGreen)'}
-                    />
-                  )}
-
-                  {/* 4. Normal Loads branch (From PK Grid side before ATS) */}
-                  <path
-                    d="M 150 240 L 250 240 L 250 480 L 760 480"
-                    stroke="#475569"
-                    strokeWidth="7"
-                    strokeLinejoin="round"
-                    fill="none"
-                  />
-                  {mode !== 'blackout_eps' && (
-                    <path
-                      d="M 150 240 L 250 240 L 250 480 L 760 480"
-                      stroke="#f59e0b"
+                      d="M 148 310 L 148 355 L 744 355 L 744 260"
+                      stroke={isDischarging ? '#34d399' : '#f59e0b'}
                       strokeWidth="3"
                       strokeLinejoin="round"
                       fill="none"
                       className="pipe-flow-active"
-                      filter="url(#glowYellow)"
                     />
                   )}
+                  <text x="515" y="346" fill="#94a3b8" fontSize="10" fontWeight="700" textAnchor="middle">3-vaihe pääkisko (L1 + L2 + L3 netotus)</text>
 
-                  {/* 5. DC Battery Wires (Battery -> BMS -> Inverter DC Port) */}
-                  <path
-                    d="M 420 480 L 420 270"
-                    stroke="#047857"
-                    strokeWidth="10"
-                    strokeLinecap="round"
-                    fill="none"
-                  />
-                  {(mode === 'solar_charge' || mode === 'night_grid_charge' || mode === 'evening_discharge' || mode === 'blackout_eps') && (
+                  {/* 4. MultiPlus-II <-> 32.2 kWh Battery (48V DC) */}
+                  <path d="M 455 310 L 455 415" stroke="#065f46" strokeWidth="10" fill="none" />
+                  {!isEmergency && Math.abs(dispBattW) > 50 && (
                     <path
-                      d="M 420 480 L 420 270"
-                      stroke={mode === 'evening_discharge' || mode === 'blackout_eps' ? '#34d399' : '#fbbf24'}
-                      strokeWidth="4.5"
-                      fill="none"
-                      className={mode === 'evening_discharge' || mode === 'blackout_eps' ? 'pipe-flow-reverse' : 'pipe-flow-active'}
-                      filter="url(#glowGreen)"
-                    />
-                  )}
-
-                  {/* 6. Solar DC Cables (PV Arrays -> Inverter MPPT) */}
-                  <path
-                    d="M 610 130 L 610 200 L 490 200 L 490 220"
-                    stroke="#b45309"
-                    strokeWidth="8"
-                    strokeLinejoin="round"
-                    fill="none"
-                  />
-                  {mode === 'solar_charge' && (
-                    <path
-                      d="M 610 130 L 610 200 L 490 200 L 490 220"
-                      stroke="#f59e0b"
+                      d="M 455 310 L 455 415"
+                      stroke={isCharging ? '#4ade80' : '#fb923c'}
                       strokeWidth="4"
-                      strokeLinejoin="round"
                       fill="none"
-                      className="pipe-flow-active"
-                      filter="url(#glowYellow)"
+                      className={isCharging ? 'pipe-flow-active' : 'pipe-flow-reverse'}
+                      filter="url(#glowG)"
                     />
                   )}
+                  <text x="510" y="388" fill="#6ee7b7" fontSize="10" fontWeight="700">48V DC · {fmtW(dispBattW)}</text>
 
-                  {/* 7. Communication Data Busses (Dotted lines) */}
-                  {/* Smart Meter RS485 -> Inverter */}
-                  <path d="M 190 215 L 340 215 L 340 230" stroke="#38bdf8" strokeWidth="2" strokeDasharray="4 3" fill="none" opacity="0.75" />
-                  {/* BMS CAN-bus -> Inverter */}
-                  <path d="M 450 495 L 450 270" stroke="#a78bfa" strokeWidth="2" strokeDasharray="4 3" fill="none" opacity="0.75" />
-                  {/* Kotiäly EMS Modbus TCP -> Inverter */}
-                  <path d="M 640 400 L 640 250 L 520 250" stroke="#34d399" strokeWidth="2" strokeDasharray="4 3" fill="none" opacity="0.75" />
+                  {/* 5. Future Solar Option -> 48V DC bus (dashed) */}
+                  <path d="M 620 155 L 620 460 L 570 460" stroke="rgba(250,204,21,0.35)" strokeWidth="3" strokeDasharray="5 5" fill="none" />
 
-                  {/* ─── ELECTRICAL SCHEMATIC COMPONENTS ─── */}
+                  {/* 6. Safety / Smoke Alarm -> MultiPlus & Sauna control line */}
+                  <path d="M 148 425 L 148 495 L 335 495" stroke={isEmergency ? '#ef4444' : 'rgba(239,68,68,0.35)'} strokeWidth={isEmergency ? 3.5 : 2} strokeDasharray="4 4" fill="none" />
 
-                  {/* Component 1: VALTAKUNNANVERKKO */}
-                  <g
-                    onClick={() => setSelectedComponent('grid')}
-                    style={{ cursor: 'pointer' }}
-                  >
-                    <rect
-                      x="50"
-                      y="80"
-                      width="200"
-                      height="65"
-                      rx="10"
-                      fill="#0f172a"
-                      stroke={selectedComponent === 'grid' ? '#38bdf8' : 'rgba(56, 189, 248, 0.4)'}
-                      strokeWidth={selectedComponent === 'grid' ? 2.5 : 1.2}
-                    />
-                    <text x="70" y="108" fill="#e2e8f0" fontSize="13" fontWeight="800">🏛️ Jakeluverkko</text>
-                    <text x="70" y="128" fill="#94a3b8" fontSize="10.5">3x35A · 400V 50Hz (TN-C-S)</text>
-                  </g>
-
-                  {/* Component 2: SMART METER + SPD */}
-                  <g
-                    onClick={() => setSelectedComponent('smart_meter')}
-                    style={{ cursor: 'pointer' }}
-                  >
-                    <rect
-                      x="50"
-                      y="185"
-                      width="200"
-                      height="65"
-                      rx="10"
-                      fill="#0f172a"
-                      stroke={selectedComponent === 'smart_meter' ? '#38bdf8' : 'rgba(255,255,255,0.15)'}
-                      strokeWidth={selectedComponent === 'smart_meter' ? 2.5 : 1.2}
-                    />
-                    <text x="70" y="213" fill="#e2e8f0" fontSize="13" fontWeight="800">📊 Smart Meter (CT 100A)</text>
-                    <text x="70" y="233" fill="#94a3b8" fontSize="10.5">Eastron SDM630 · RS485 Modbus</text>
-                  </g>
-
-                  {/* Component 3: ATS / VERKONEROTUS */}
-                  <g
-                    onClick={() => setSelectedComponent('ats')}
-                    style={{ cursor: 'pointer' }}
-                  >
-                    <rect
-                      x="50"
-                      y="275"
-                      width="200"
-                      height="65"
-                      rx="10"
-                      fill="#0f172a"
-                      stroke={selectedComponent === 'ats' ? '#fbbf24' : mode === 'blackout_eps' ? '#ef4444' : 'rgba(255,255,255,0.15)'}
-                      strokeWidth={selectedComponent === 'ats' ? 2.5 : 1.2}
-                    />
-                    <text x="70" y="303" fill="#e2e8f0" fontSize="13" fontWeight="800">🔀 ATS-Verkonerotuskytkin</text>
-                    <text x="70" y="323" fill={mode === 'blackout_eps' ? '#f87171' : '#94a3b8'} fontSize="10.5">
-                      {mode === 'blackout_eps' ? '⚠️ EROTETTU (Saareketila)' : '4P 63A · SFS 6000 Varavoima'}
+                  {/* ─── COMPONENT BOXES ─── */}
+                  {/* Grid */}
+                  <g onClick={() => setSelectedComponent('grid')} style={{ cursor: 'pointer' }}>
+                    <rect x="34" y="60" width="228" height="80" rx="12" fill="rgba(15,23,42,0.95)" stroke={selectedComponent === 'grid' ? '#38bdf8' : 'rgba(56,189,248,0.4)'} strokeWidth={selectedComponent === 'grid' ? 2.5 : 1.5} />
+                    <text x="50" y="84" fill="#38bdf8" fontSize="13" fontWeight="800">🏛️ Valtakunnanverkko</text>
+                    <text x="50" y="103" fill="#cbd5e1" fontSize="11">Herrfors 3 × 35 A (400 V)</text>
+                    <text x="50" y="123" fill={dispGridW < 0 ? '#c084fc' : '#facc15'} fontSize="12" fontWeight="700">
+                      {dispGridW < 0 ? `Vienti: ${fmtW(Math.abs(dispGridW))}` : `Osto: ${fmtW(dispGridW)}`}
                     </text>
                   </g>
 
-                  {/* Component 4: HYBRID INVERTER (CENTRAL HUB) */}
-                  <g
-                    onClick={() => setSelectedComponent('inverter')}
-                    style={{ cursor: 'pointer' }}
-                  >
-                    <rect
-                      x="330"
-                      y="140"
-                      width="210"
-                      height="130"
-                      rx="12"
-                      fill="url(#inverterGrad)"
-                      stroke={selectedComponent === 'inverter' ? '#34d399' : 'rgba(52, 211, 153, 0.5)'}
-                      strokeWidth={selectedComponent === 'inverter' ? 3 : 1.5}
-                      filter="drop-shadow(0 10px 20px rgba(0,0,0,0.5))"
-                    />
-                    <rect x="345" y="155" width="180" height="24" rx="6" fill="rgba(16, 185, 129, 0.15)" />
-                    <text x="355" y="171" fill="#34d399" fontSize="11" fontWeight="800" letterSpacing="0.05em">HYBRIDI-INVERTTERI 12 kW</text>
-
-                    <text x="350" y="200" fill="#f8fafc" fontSize="12" fontWeight="700">⚡ 3-vaihe 400V Hybridi</text>
-                    <text x="350" y="218" fill="#94a3b8" fontSize="10">2x MPPT (DC 150–800V)</text>
-                    <text x="350" y="234" fill="#94a3b8" fontSize="10">AC Grid: 3x25A | EPS: 12kW</text>
-                    <text x="350" y="250" fill="#38bdf8" fontSize="10" fontWeight="600">CAN / Modbus RTU & TCP</text>
+                  {/* 3-phase Grid Meter */}
+                  <g onClick={() => setSelectedComponent('grid_meter')} style={{ cursor: 'pointer' }}>
+                    <rect x="34" y="195" width="228" height="115" rx="12" fill="rgba(15,23,42,0.95)" stroke={selectedComponent === 'grid_meter' ? '#38bdf8' : 'rgba(56,189,248,0.4)'} strokeWidth={selectedComponent === 'grid_meter' ? 2.5 : 1.5} />
+                    <text x="50" y="218" fill="#38bdf8" fontSize="12.5" fontWeight="800">📊 3-vaihe Verkkomittari</text>
+                    <text x="50" y="238" fill="#94a3b8" fontSize="10.5">L1: {fmtW(grid?.l1?.power)} ({grid?.l1?.current?.toFixed(1) ?? '—'} A)</text>
+                    <text x="50" y="256" fill="#94a3b8" fontSize="10.5">L2: {fmtW(grid?.l2?.power)} ({grid?.l2?.current?.toFixed(1) ?? '—'} A)</text>
+                    <text x="50" y="274" fill="#94a3b8" fontSize="10.5">L3: {fmtW(grid?.l3?.power)} ({grid?.l3?.current?.toFixed(1) ?? '—'} A)</text>
+                    <text x="50" y="296" fill="#4ade80" fontSize="10" fontWeight="700">🛡️ Caruna L1 vientiraja max 16 A</text>
                   </g>
 
-                  {/* Component 5: PV SOLAR ARRAYS */}
-                  <g
-                    onClick={() => setSelectedComponent('pv_solar')}
-                    style={{ cursor: 'pointer' }}
-                  >
-                    <rect
-                      x="550"
-                      y="70"
-                      width="150"
-                      height="65"
-                      rx="10"
-                      fill="url(#solarGrad)"
-                      stroke={selectedComponent === 'pv_solar' ? '#fbbf24' : 'rgba(245, 158, 11, 0.4)'}
-                      strokeWidth={selectedComponent === 'pv_solar' ? 2.5 : 1.2}
-                    />
-                    <text x="565" y="97" fill="#fef08a" fontSize="12" fontWeight="800">☀️ Aurinkopaneelit</text>
-                    <text x="565" y="117" fill="#fde68a" fontSize="10">10–12 kWp (2x MPPT)</text>
-                  </g>
-
-                  {/* Component 6: BATTERY STORAGE (LIFEPO4) */}
-                  <g
-                    onClick={() => setSelectedComponent('battery')}
-                    style={{ cursor: 'pointer' }}
-                  >
-                    <rect
-                      x="330"
-                      y="460"
-                      width="210"
-                      height="105"
-                      rx="12"
-                      fill="url(#batteryGrad)"
-                      stroke={selectedComponent === 'battery' ? '#34d399' : 'rgba(52, 211, 153, 0.5)'}
-                      strokeWidth={selectedComponent === 'battery' ? 3 : 1.5}
-                    />
-                    <text x="350" y="488" fill="#6ee7b7" fontSize="13" fontWeight="800">🔋 LiFePO4 -Akusto 15 kWh</text>
-                    <text x="350" y="508" fill="#e2e8f0" fontSize="10.5">51.2V 300Ah (16S Prismatisch)</text>
-                    <text x="350" y="526" fill="#a7f3d0" fontSize="10">6000+ sykliä · Palamaton kemia</text>
-                    <text x="350" y="544" fill="#34d399" fontSize="10" fontWeight="700">2P 160A DC-sulakesuoja</text>
-                  </g>
-
-                  {/* Component 7: BMS CONTROLLER */}
-                  <g
-                    onClick={() => setSelectedComponent('bms')}
-                    style={{ cursor: 'pointer' }}
-                  >
-                    <rect
-                      x="440"
-                      y="440"
-                      width="95"
-                      height="24"
-                      rx="6"
-                      fill="#1e1b4b"
-                      stroke="#818cf8"
-                      strokeWidth="1.2"
-                    />
-                    <text x="450" y="456" fill="#c7d2fe" fontSize="10" fontWeight="800">🧠 Smart BMS</text>
-                  </g>
-
-                  {/* Component 8: KOTIALY EMS (SOFTWARE CONTROLLER) */}
-                  <g
-                    onClick={() => setSelectedComponent('kotialy_ems')}
-                    style={{ cursor: 'pointer' }}
-                  >
-                    <rect
-                      x="570"
-                      y="420"
-                      width="135"
-                      height="75"
-                      rx="10"
-                      fill="#0f172a"
-                      stroke={selectedComponent === 'kotialy_ems' ? '#34d399' : 'rgba(52, 211, 153, 0.4)'}
-                      strokeWidth={selectedComponent === 'kotialy_ems' ? 2 : 1}
-                    />
-                    <text x="585" y="445" fill="#34d399" fontSize="12" fontWeight="800">🤖 Kotiäly EMS</text>
-                    <text x="585" y="465" fill="#94a3b8" fontSize="10">Nordpool Arbitraasi</text>
-                    <text x="585" y="482" fill="#94a3b8" fontSize="10">Peak Shaving & VILP</text>
-                  </g>
-
-                  {/* Component 9: CRITICAL EPS BACKUP LOADS */}
-                  <g
-                    onClick={() => setSelectedComponent('backup_panel')}
-                    style={{ cursor: 'pointer' }}
-                  >
-                    <rect
-                      x="770"
-                      y="160"
-                      width="210"
-                      height="145"
-                      rx="12"
-                      fill="#0f172a"
-                      stroke={selectedComponent === 'backup_panel' ? '#34d399' : mode === 'blackout_eps' ? '#ef4444' : 'rgba(52, 211, 153, 0.4)'}
-                      strokeWidth={selectedComponent === 'backup_panel' ? 2.5 : 1.2}
-                    />
-                    <rect x="785" y="175" width="180" height="22" rx="5" fill={mode === 'blackout_eps' ? 'rgba(239, 68, 68, 0.2)' : 'rgba(52, 211, 153, 0.15)'} />
-                    <text x="795" y="190" fill={mode === 'blackout_eps' ? '#f87171' : '#34d399'} fontSize="11" fontWeight="800">
-                      {mode === 'blackout_eps' ? '🚨 VARAVOIMA AKTIIVINEN' : '💡 VARAVOIMAKUORMAT (EPS)'}
-                    </text>
-
-                    <text x="790" y="218" fill="#e2e8f0" fontSize="11">🌀 VILP ohjaus & kiertopumput</text>
-                    <text x="790" y="238" fill="#e2e8f0" fontSize="11">🖥️ Kotiäly, reititin & kuitu</text>
-                    <text x="790" y="258" fill="#e2e8f0" fontSize="11">🧊 Jääkaappi & pakastin</text>
-                    <text x="790" y="278" fill="#e2e8f0" fontSize="11">💡 Talon perusvalaistus</text>
-                    <text x="790" y="295" fill="#38bdf8" fontSize="9.5" fontWeight="600">Jatkuva virransyöttö &lt;20 ms</text>
-                  </g>
-
-                  {/* Component 10: NORMAL NON-CRITICAL LOADS */}
-                  <g
-                    onClick={() => setSelectedComponent('normal_loads')}
-                    style={{ cursor: 'pointer' }}
-                  >
-                    <rect
-                      x="770"
-                      y="420"
-                      width="210"
-                      height="125"
-                      rx="12"
-                      fill="#0f172a"
-                      stroke={selectedComponent === 'normal_loads' ? '#f59e0b' : 'rgba(245, 158, 11, 0.3)'}
-                      strokeWidth={selectedComponent === 'normal_loads' ? 2.5 : 1.2}
-                      opacity={mode === 'blackout_eps' ? 0.35 : 1}
-                    />
-                    <text x="790" y="448" fill="#f59e0b" fontSize="12" fontWeight="800">🔌 Suurkuormat (Grid-puoli)</text>
-                    <text x="790" y="470" fill="#94a3b8" fontSize="11">🧖‍♂️ Sähkökiuas (9 kW)</text>
-                    <text x="790" y="490" fill="#94a3b8" fontSize="11">🚗 Sähköauton lataus (11 kW)</text>
-                    <text x="790" y="510" fill="#94a3b8" fontSize="11">🔥 VILP 9kW varavastukset</text>
-                    <text x="790" y="530" fill={mode === 'blackout_eps' ? '#ef4444' : '#64748b'} fontSize="9.5" fontWeight="600">
-                      {mode === 'blackout_eps' ? '❌ Katkaistu katkon ajaksi' : 'Päällä verkkosähköllä'}
+                  {/* Smoke / CO Safety Box */}
+                  <g onClick={() => setSelectedComponent('safety')} style={{ cursor: 'pointer' }}>
+                    <rect x="34" y="385" width="228" height="105" rx="12" fill={isEmergency ? 'rgba(239,68,68,0.22)' : 'rgba(15,23,42,0.95)'} stroke={isEmergency ? '#ef4444' : selectedComponent === 'safety' ? '#f87171' : 'rgba(239,68,68,0.4)'} strokeWidth={selectedComponent === 'safety' || isEmergency ? 2.5 : 1.5} />
+                    <text x="50" y="408" fill="#f87171" fontSize="12.5" fontWeight="800">🔥 Palo- & Häkäsuojaus</text>
+                    <text x="50" y="427" fill="#cbd5e1" fontSize="10.5">Akkuhuone & Tekninen (30 s)</text>
+                    <text x="50" y="446" fill="#94a3b8" fontSize="10">Hälytys → MultiPlus OFF + Sauna OFF</text>
+                    <text x="50" y="470" fill={isEmergency ? '#f87171' : '#4ade80'} fontSize="11" fontWeight="800">
+                      {isEmergency ? '🚨 HÄTÄSAMMUTUS AKTIIVINEN' : '✓ Normaali (valmiudessa)'}
                     </text>
                   </g>
 
-                  {/* Explanatory Legend / Badges bottom left */}
-                  <g transform="translate(40, 500)">
-                    <rect x="0" y="0" width="220" height="70" rx="8" fill="rgba(0,0,0,0.5)" stroke="rgba(255,255,255,0.08)" />
-                    <circle cx="15" cy="18" r="5" fill="#38bdf8" />
-                    <text x="28" y="22" fill="#94a3b8" fontSize="10">AC 400V 3N~ (L1, L2, L3, N, PE)</text>
+                  {/* Victron MultiPlus-II 48/5000 */}
+                  <g onClick={() => setSelectedComponent('inverter')} style={{ cursor: 'pointer' }}>
+                    <rect x="335" y="185" width="240" height="125" rx="14" fill="rgba(15,23,42,0.98)" stroke={isEmergency ? '#ef4444' : selectedComponent === 'inverter' ? '#34d399' : 'rgba(52,211,153,0.45)'} strokeWidth={selectedComponent === 'inverter' ? 2.5 : 1.5} />
+                    <text x="352" y="210" fill="#34d399" fontSize="13.5" fontWeight="800">⚡ MultiPlus-II 48/5000</text>
+                    <text x="352" y="229" fill="#cbd5e1" fontSize="11">1-vaihe L1 · 25 A sulake (24 A raja)</text>
+                    <text x="352" y="248" fill="#94a3b8" fontSize="10.5">Lataus max 3,7 kW · Purku max 4,0 kW</text>
+                    <text x="352" y="272" fill={isEmergency ? '#f87171' : isCharging ? '#4ade80' : isDischarging || isFeedIn ? '#fb923c' : '#94a3b8'} fontSize="12" fontWeight="800">
+                      {isEmergency ? '🔴 OFF (Mode 4)' : isCharging ? `🔋 Lataus ${fmtW(dispBattW)}` : isFeedIn ? `💸 Myynti ${fmtW(Math.abs(dispBattW))}` : isDischarging ? `🏠 Purku ${fmtW(Math.abs(dispBattW))}` : `⏸️ ${inv?.stateLabel || 'Valmiustila'}`}
+                    </text>
+                    <text x="352" y="294" fill="#38bdf8" fontSize="10">ESS State: {ess?.batteryLifeState ?? '—'} · Setpoint: {ess?.acPowerSetPoint ?? 50} W</text>
+                  </g>
 
-                    <circle cx="15" cy="36" r="5" fill="#34d399" />
-                    <text x="28" y="40" fill="#94a3b8" fontSize="10">DC Akku & EPS-varavoima</text>
+                  {/* 32.2 kWh LiFePO4 Battery */}
+                  <g onClick={() => setSelectedComponent('battery')} style={{ cursor: 'pointer' }}>
+                    <rect x="335" y="415" width="240" height="125" rx="14" fill="rgba(6,78,59,0.45)" stroke={selectedComponent === 'battery' ? '#4ade80' : 'rgba(74,222,128,0.45)'} strokeWidth={selectedComponent === 'battery' ? 2.5 : 1.5} />
+                    <text x="352" y="439" fill="#4ade80" fontSize="13.5" fontWeight="800">🔋 32,2 kWh LiFePO4</text>
+                    <text x="352" y="458" fill="#cbd5e1" fontSize="11">2× 16S moduulia · 628 Ah · 51,2 V</text>
+                    <text x="352" y="482" fill="#f8fafc" fontSize="14" fontWeight="800">SoC: {dispSoc}</text>
+                    <text x="352" y="502" fill="#94a3b8" fontSize="10.5">
+                      {batt?.voltage?.toFixed(2) ?? '—'} V · {batt?.temperature?.toFixed(1) ?? '—'} °C · Δ {batt?.cellDeltaMv ?? '—'} mV
+                    </text>
+                    <text x="352" y="522" fill="#6ee7b7" fontSize="10">Arki 10–95 % · 14 pv 100 % BMS-balansointi</text>
+                  </g>
 
-                    <line x1="10" y1="54" x2="20" y2="54" stroke="#a78bfa" strokeWidth="2" strokeDasharray="3 2" />
-                    <text x="28" y="58" fill="#94a3b8" fontSize="10">CAN-bus / RS485 Tiedonsiirto</text>
+                  {/* Venus OS & Kotiäly */}
+                  <g onClick={() => setSelectedComponent('venus_kotialy')} style={{ cursor: 'pointer' }}>
+                    <rect x="335" y="60" width="220" height="95" rx="12" fill="rgba(15,23,42,0.95)" stroke={selectedComponent === 'venus_kotialy' ? '#38bdf8' : 'rgba(56,189,248,0.4)'} strokeWidth={selectedComponent === 'venus_kotialy' ? 2.5 : 1.5} />
+                    <text x="350" y="83" fill="#38bdf8" fontSize="12.5" fontWeight="800">🤖 Venus OS + Kotiäly</text>
+                    <text x="350" y="102" fill="#cbd5e1" fontSize="10.5">192.168.68.84 (MQTTS + VRM)</text>
+                    <text x="350" y="120" fill="#94a3b8" fontSize="10">Bellman DP · Nord Pool 15 min</text>
+                    <text x="350" y="140" fill="#4ade80" fontSize="10.5" fontWeight="700">
+                      Päätös: {plan?.currentDirective?.actionShortLabel || '—'}
+                    </text>
+                  </g>
+
+                  {/* Future Solar Option */}
+                  <g onClick={() => setSelectedComponent('solar_option')} style={{ cursor: 'pointer' }}>
+                    <rect x="572" y="60" width="116" height="95" rx="12" fill="rgba(120,53,15,0.22)" stroke={selectedComponent === 'solar_option' ? '#facc15' : 'rgba(250,204,21,0.35)'} strokeDasharray="4 4" strokeWidth={selectedComponent === 'solar_option' ? 2 : 1.2} />
+                    <text x="583" y="83" fill="#facc15" fontSize="11.5" fontWeight="800">☀️ PV Optio</text>
+                    <text x="583" y="101" fill="#cbd5e1" fontSize="9.5">SmartSolar MPPT</text>
+                    <text x="583" y="116" fill="#94a3b8" fontSize="9.5">250/100 (DC 48V)</text>
+                    <text x="583" y="138" fill="#fde047" fontSize="9.5">Valmius (ei asenn.)</text>
+                  </g>
+
+                  {/* Zone 3: House 3-Phase Loads */}
+                  <g onClick={() => setSelectedComponent('loads_3ph')} style={{ cursor: 'pointer' }}>
+                    <rect x="742" y="65" width="226" height="195" rx="14" fill="rgba(15,23,42,0.95)" stroke={selectedComponent === 'loads_3ph' ? '#fbbf24' : 'rgba(251,191,36,0.4)'} strokeWidth={selectedComponent === 'loads_3ph' ? 2.5 : 1.5} />
+                    <text x="758" y="90" fill="#fbbf24" fontSize="13.5" fontWeight="800">🏠 Talon 3-vaihekuormat</text>
+                    <text x="758" y="115" fill="#f8fafc" fontSize="16" fontWeight="800">Yht: {fmtW(dispConsW)}</text>
+                    <text x="758" y="140" fill="#38bdf8" fontSize="11" fontWeight="700">L1 (MultiPlus): {fmtW(liveL1Cons)}</text>
+                    <text x="758" y="159" fill="#a78bfa" fontSize="11" fontWeight="700">L2: {fmtW(liveL2Cons)}</text>
+                    <text x="758" y="178" fill="#fb923c" fontSize="11" fontWeight="700">L3: {fmtW(liveL3Cons)}</text>
+                    <line x1="758" y1="192" x2="950" y2="192" stroke="rgba(255,255,255,0.1)" />
+                    <text x="758" y="210" fill="#cbd5e1" fontSize="10">• Panasonic 12 kW VILP (3-v)</text>
+                    <text x="758" y="226" fill="#cbd5e1" fontSize="10">• Sauna (3-v + palosammutus)</text>
+                    <text x="758" y="242" fill="#cbd5e1" fontSize="10">• Varastot (L3), IV-kone, talo</text>
                   </g>
                 </svg>
               </div>
             </div>
 
-            {/* Inspector Details Sidebar */}
+            {/* Right Inspector Panel */}
             {selectedInfo && (
-              <div
-                className="card"
-                style={{
-                  padding: '20px',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 16,
-                  background: 'rgba(15, 23, 42, 0.85)',
-                  border: '1px solid rgba(255,255,255,0.12)',
-                  boxShadow: '0 10px 30px rgba(0,0,0,0.4)',
-                  maxHeight: 660,
-                  overflowY: 'auto',
-                }}
-              >
-                {/* Header */}
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                    <span style={{ fontSize: '2rem' }}>{selectedInfo.icon}</span>
-                    <div>
-                      <div style={{ fontSize: '0.75rem', fontWeight: 700, color: '#38bdf8', textTransform: 'uppercase' }}>
-                        {selectedInfo.category} · {selectedInfo.code}
-                      </div>
-                      <div style={{ fontSize: '1.15rem', fontWeight: 800, color: 'var(--text-primary)' }}>
-                        {selectedInfo.title}
-                      </div>
+              <div className="card" style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 14, alignSelf: 'start' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
+                  <div>
+                    <div style={{ fontSize: 11, fontWeight: 700, color: '#38bdf8', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                      {selectedInfo.category} · {selectedInfo.code}
                     </div>
+                    <h3 style={{ margin: '4px 0 0', fontSize: 16, fontWeight: 800, color: 'var(--text-primary)' }}>
+                      {selectedInfo.icon} {selectedInfo.title}
+                    </h3>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setSelectedComponent(null)}
-                    style={{
-                      background: 'transparent',
-                      border: 'none',
-                      color: 'var(--text-muted)',
-                      fontSize: '1.2rem',
-                      cursor: 'pointer',
-                    }}
-                  >
-                    ✕
-                  </button>
                 </div>
 
-                {/* Description */}
-                <p style={{ margin: 0, fontSize: '0.86rem', color: 'var(--text-secondary)', lineHeight: 1.5 }}>
+                <p style={{ margin: 0, fontSize: 12.5, color: 'var(--text-secondary)', lineHeight: 1.55 }}>
                   {selectedInfo.description}
                 </p>
 
-                {/* Quick Spec Badges */}
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-                  <div style={{ padding: '8px 10px', background: 'rgba(255,255,255,0.03)', borderRadius: 8, border: '1px solid rgba(255,255,255,0.06)' }}>
-                    <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>Nimellisjännite</div>
-                    <div style={{ fontSize: '0.85rem', fontWeight: 700, color: '#38bdf8' }}>{selectedInfo.voltage}</div>
-                  </div>
-                  <div style={{ padding: '8px 10px', background: 'rgba(255,255,255,0.03)', borderRadius: 8, border: '1px solid rgba(255,255,255,0.06)' }}>
-                    <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>Sulake / Suojaus</div>
-                    <div style={{ fontSize: '0.85rem', fontWeight: 700, color: '#f59e0b' }}>{selectedInfo.protection}</div>
-                  </div>
-                  <div style={{ padding: '8px 10px', background: 'rgba(255,255,255,0.03)', borderRadius: 8, border: '1px solid rgba(255,255,255,0.06)' }}>
-                    <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>Kaapeli & Poikkipinta</div>
-                    <div style={{ fontSize: '0.85rem', fontWeight: 700, color: '#34d399' }}>{selectedInfo.cable}</div>
-                  </div>
-                  <div style={{ padding: '8px 10px', background: 'rgba(255,255,255,0.03)', borderRadius: 8, border: '1px solid rgba(255,255,255,0.06)' }}>
-                    <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>Standardi / Luokitus</div>
-                    <div style={{ fontSize: '0.85rem', fontWeight: 700, color: '#c084fc' }}>{selectedInfo.standards}</div>
-                  </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6, background: 'rgba(2,6,23,0.45)', padding: 12, borderRadius: 10, border: '1px solid rgba(255,255,255,0.06)' }}>
+                  {selectedInfo.specs.map((s) => (
+                    <div key={s.label} style={{ display: 'flex', justifyContent: 'space-between', gap: 8, fontSize: 12 }}>
+                      <span style={{ color: 'var(--text-muted)' }}>{s.label}</span>
+                      <strong style={{ color: 'var(--text-primary)', textAlign: 'right' }}>{s.value}</strong>
+                    </div>
+                  ))}
                 </div>
 
-                {/* Technical Specs List */}
-                <div>
-                  <div style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', marginBottom: 8 }}>
-                    Tekniset mitoitusarvot
-                  </div>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                    {selectedInfo.specs.map((s, idx) => (
-                      <div
-                        key={idx}
-                        style={{
-                          display: 'flex',
-                          justifyContent: 'space-between',
-                          padding: '6px 8px',
-                          background: 'rgba(0,0,0,0.2)',
-                          borderRadius: 6,
-                          fontSize: '0.82rem',
-                        }}
-                      >
-                        <span style={{ color: 'var(--text-secondary)' }}>{s.label}</span>
-                        <span style={{ fontWeight: 700, color: 'var(--text-primary)' }}>{s.value}</span>
-                      </div>
-                    ))}
-                  </div>
+                <div style={{ fontSize: 11.5, color: 'var(--text-muted)', display: 'flex', flexDirection: 'column', gap: 4 }}>
+                  <div><strong>Jännite:</strong> {selectedInfo.voltage}</div>
+                  <div><strong>Suojaus:</strong> {selectedInfo.protection}</div>
+                  <div><strong>Kaapelointi:</strong> {selectedInfo.cable}</div>
                 </div>
 
-                {/* Installation Notes */}
-                <div>
-                  <div style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', marginBottom: 8 }}>
-                    Asennus- & Turvallisuusohjeet
+                {selectedInfo.installationNotes.length > 0 && (
+                  <div style={{ borderTop: '1px solid rgba(255,255,255,0.08)', paddingTop: 10 }}>
+                    <div style={{ fontSize: 11.5, fontWeight: 700, color: '#4ade80', marginBottom: 6 }}>Huomiot & suojaukset:</div>
+                    <ul style={{ margin: 0, paddingLeft: 18, fontSize: 12, color: 'var(--text-secondary)', display: 'flex', flexDirection: 'column', gap: 5 }}>
+                      {selectedInfo.installationNotes.map((n, i) => (
+                        <li key={i}>{n}</li>
+                      ))}
+                    </ul>
                   </div>
-                  <ul style={{ margin: 0, paddingLeft: 18, fontSize: '0.82rem', color: 'var(--text-secondary)', lineHeight: 1.5 }}>
-                    {selectedInfo.installationNotes.map((note, idx) => (
-                      <li key={idx} style={{ marginBottom: 4 }}>{note}</li>
-                    ))}
-                  </ul>
-                </div>
+                )}
               </div>
             )}
           </div>
         </>
       )}
 
-      {/* VIEW: CABLE & COMPONENT SCHEDULE TABLE */}
       {activeSubTab === 'cables' && (
-        <div className="card" style={{ padding: '24px', background: 'rgba(15, 23, 42, 0.75)' }}>
-          <div style={{ marginBottom: 18 }}>
-            <h3 style={{ margin: '0 0 6px 0', fontSize: '1.2rem', fontWeight: 800, color: 'var(--text-primary)' }}>
-              📋 Akkujärjestelmän Kaapelointi- & Suojaustaulukko (Sähköseloste)
-            </h3>
-            <div style={{ fontSize: '0.84rem', color: 'var(--text-muted)' }}>
-              Tämä taulukko toimii suorana työohjeena sähköasentajalle ja viranomaistarkastukseen (SFS 6000 mukainen mitoitus).
-            </div>
-          </div>
-
+        <div className="card" style={{ padding: 20 }}>
+          <h3 style={{ margin: '0 0 12px', fontSize: 16, fontWeight: 800 }}>📋 Todellisen asennuksen mitoitus- & suojaustaulukko</h3>
           <div style={{ overflowX: 'auto' }}>
-            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.85rem', textAlign: 'left' }}>
+            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12.5 }}>
               <thead>
-                <tr style={{ borderBottom: '1px solid rgba(255,255,255,0.15)', color: '#38bdf8' }}>
-                  <th style={{ padding: '10px 12px' }}>Piiritunnus</th>
-                  <th style={{ padding: '10px 12px' }}>Mistä / Mihin</th>
-                  <th style={{ padding: '10px 12px' }}>Kaapelityyppi</th>
-                  <th style={{ padding: '10px 12px' }}>Poikkipinta</th>
-                  <th style={{ padding: '10px 12px' }}>Suojalaite</th>
-                  <th style={{ padding: '10px 12px' }}>Jännite</th>
-                  <th style={{ padding: '10px 12px' }}>Käyttötarkoitus</th>
+                <tr style={{ borderBottom: '1px solid rgba(255,255,255,0.12)', textAlign: 'left', color: 'var(--text-muted)' }}>
+                  <th style={{ padding: '8px 10px' }}>Osuus / Piiri</th>
+                  <th style={{ padding: '8px 10px' }}>Jännite / Vaiheet</th>
+                  <th style={{ padding: '8px 10px' }}>Sulake / Raja</th>
+                  <th style={{ padding: '8px 10px' }}>Max teho</th>
+                  <th style={{ padding: '8px 10px' }}>Huomio</th>
                 </tr>
               </thead>
               <tbody>
-                <tr style={{ borderBottom: '1px solid rgba(255,255,255,0.06)' }}>
-                  <td style={{ padding: '10px 12px', fontWeight: 700, color: '#38bdf8' }}>W101 (Grid)</td>
-                  <td style={{ padding: '10px 12px' }}>Pääkeskus PK ➔ Invertteri AC GRID</td>
-                  <td style={{ padding: '10px 12px' }}>XPJ-HF / MCMK</td>
-                  <td style={{ padding: '10px 12px' }}>5G6 mm² Cu</td>
-                  <td style={{ padding: '10px 12px' }}>C25A 3P+N + Type A 300mA</td>
-                  <td style={{ padding: '10px 12px' }}>400 V AC 3~</td>
-                  <td style={{ padding: '10px 12px' }}>Verkkosyöttö / Verkkoonmyynti</td>
-                </tr>
-                <tr style={{ borderBottom: '1px solid rgba(255,255,255,0.06)' }}>
-                  <td style={{ padding: '10px 12px', fontWeight: 700, color: '#ef4444' }}>W102 (EPS)</td>
-                  <td style={{ padding: '10px 12px' }}>Invertteri EPS OUT ➔ ATS / Varavoimakeskus</td>
-                  <td style={{ padding: '10px 12px' }}>XPJ-HF / MMJ</td>
-                  <td style={{ padding: '10px 12px' }}>5G6 mm² Cu</td>
-                  <td style={{ padding: '10px 12px' }}>C20A 3P+N + Type A 30mA</td>
-                  <td style={{ padding: '10px 12px' }}>400 V AC 3~</td>
-                  <td style={{ padding: '10px 12px' }}>Kriittisten kuormien varavoima (&lt;20ms)</td>
-                </tr>
-                <tr style={{ borderBottom: '1px solid rgba(255,255,255,0.06)' }}>
-                  <td style={{ padding: '10px 12px', fontWeight: 700, color: '#34d399' }}>W103 (DC Batt +)</td>
-                  <td style={{ padding: '10px 12px' }}>Akku BAT+ ➔ Invertteri BATT+</td>
-                  <td style={{ padding: '10px 12px' }}>ÖLFLEX Battery / H07RN-F</td>
-                  <td style={{ padding: '10px 12px' }}>50 mm² tai 70 mm² Cu</td>
-                  <td style={{ padding: '10px 12px' }}>NH00 160A–200A gG/aR</td>
-                  <td style={{ padding: '10px 12px' }}>48–58 V DC</td>
-                  <td style={{ padding: '10px 12px' }}>Akuston päävirtajohdin (punainen)</td>
-                </tr>
-                <tr style={{ borderBottom: '1px solid rgba(255,255,255,0.06)' }}>
-                  <td style={{ padding: '10px 12px', fontWeight: 700, color: '#64748b' }}>W104 (DC Batt -)</td>
-                  <td style={{ padding: '10px 12px' }}>Akku BAT- ➔ Invertteri BATT-</td>
-                  <td style={{ padding: '10px 12px' }}>ÖLFLEX Battery / H07RN-F</td>
-                  <td style={{ padding: '10px 12px' }}>50 mm² tai 70 mm² Cu</td>
-                  <td style={{ padding: '10px 12px' }}>2P DC-erotin (sulakkeeton/sulakkeellinen)</td>
-                  <td style={{ padding: '10px 12px' }}>48–58 V DC</td>
-                  <td style={{ padding: '10px 12px' }}>Akuston paluujohdin (musta)</td>
-                </tr>
-                <tr style={{ borderBottom: '1px solid rgba(255,255,255,0.06)' }}>
-                  <td style={{ padding: '10px 12px', fontWeight: 700, color: '#f59e0b' }}>W105 (PV1 DC)</td>
-                  <td style={{ padding: '10px 12px' }}>Aurinkokenttä 1 ➔ Invertteri MPPT 1</td>
-                  <td style={{ padding: '10px 12px' }}>H1Z2Z2-K Solar Cable</td>
-                  <td style={{ padding: '10px 12px' }}>2x 6 mm² Cu</td>
-                  <td style={{ padding: '10px 12px' }}>DC Turvakytkin 1000V + DC SPD T2</td>
-                  <td style={{ padding: '10px 12px' }}>300–600 V DC</td>
-                  <td style={{ padding: '10px 12px' }}>Aurinkopaneeliketju 1 (Itä)</td>
-                </tr>
-                <tr style={{ borderBottom: '1px solid rgba(255,255,255,0.06)' }}>
-                  <td style={{ padding: '10px 12px', fontWeight: 700, color: '#f59e0b' }}>W106 (PV2 DC)</td>
-                  <td style={{ padding: '10px 12px' }}>Aurinkokenttä 2 ➔ Invertteri MPPT 2</td>
-                  <td style={{ padding: '10px 12px' }}>H1Z2Z2-K Solar Cable</td>
-                  <td style={{ padding: '10px 12px' }}>2x 6 mm² Cu</td>
-                  <td style={{ padding: '10px 12px' }}>DC Turvakytkin 1000V + DC SPD T2</td>
-                  <td style={{ padding: '10px 12px' }}>300–600 V DC</td>
-                  <td style={{ padding: '10px 12px' }}>Aurinkopaneeliketju 2 (Länsi)</td>
-                </tr>
-                <tr style={{ borderBottom: '1px solid rgba(255,255,255,0.06)' }}>
-                  <td style={{ padding: '10px 12px', fontWeight: 700, color: '#c084fc' }}>D101 (RS485)</td>
-                  <td style={{ padding: '10px 12px' }}>Smart Meter ➔ Invertteri Meter Port</td>
-                  <td style={{ padding: '10px 12px' }}>LiYCY / JAMAK</td>
-                  <td style={{ padding: '10px 12px' }}>2x2x0.5 mm² Suojattu pari</td>
-                  <td style={{ padding: '10px 12px' }}>Galvaaninen erotus / Transienttisurpr.</td>
-                  <td style={{ padding: '10px 12px' }}>RS485 Modbus</td>
-                  <td style={{ padding: '10px 12px' }}>Tehon ja suunnan mittaus 100ms</td>
-                </tr>
-                <tr style={{ borderBottom: '1px solid rgba(255,255,255,0.06)' }}>
-                  <td style={{ padding: '10px 12px', fontWeight: 700, color: '#a78bfa' }}>D102 (BMS CAN)</td>
-                  <td style={{ padding: '10px 12px' }}>BMS ➔ Invertteri CAN Port</td>
-                  <td style={{ padding: '10px 12px' }}>CAT6 S/FTP tai LiYCY</td>
-                  <td style={{ padding: '10px 12px' }}>120 Ω Parikaapeli</td>
-                  <td style={{ padding: '10px 12px' }}>Sisäinen optoerotus</td>
-                  <td style={{ padding: '10px 12px' }}>CAN 2.0B</td>
-                  <td style={{ padding: '10px 12px' }}>Akuston jännite, lämpötilat ja SoC</td>
-                </tr>
+                {[
+                  ['Pääliittymä (Herrfors)', '400 V 3N~ TN-C-S', '3 × 35 A gG', '24,15 kW (8,05 kW/v)', '3-vaihenetotus'],
+                  ['MultiPlus-II AC-in (L1)', '230 V 1-vaihe (L1)', '25 A sulake · 24 A SW-raja', '5,5 kVA / 3,7 kW lataus', 'Purku max 4,0 kW'],
+                  ['L1 mittarivienti (Caruna)', '230 V (L1 mittari)', '16 A raja · 15,5 A SW-vahti', '3,56–3,68 kW mittarilla', 'L1-kotikuorman päälle saa syöttää'],
+                  ['48 V DC akkukisko', '51,2 V DC (16S LFP)', 'DC-sulake + BMS', '32,2 kWh / 628 Ah', '2× rinnakkaismoduulia'],
+                  ['Panasonic Aquarea VILP', '400 V 3N~', '3-vaihe syöttö', '12 kW lämpö / ~4 kW sähkö', 'WH-MXC12J9E8 Monobloc'],
+                  ['Sauna + Palosammutus', '400 V 3N~ + Tuya rele', 'Releohjaus + 3 h turva-ajastin', '~9 kW', 'Sammuu heti palo-/häkähälytyksestä'],
+                  ['Optio: SmartSolar MPPT', 'DC 250 V → 48 V DC', '125 A MEGA + DC SPD', '5,3 kW DC (15 × 445 W)', 'Ei vielä asennettu'],
+                ].map((row, idx) => (
+                  <tr key={idx} style={{ borderBottom: '1px solid rgba(255,255,255,0.06)' }}>
+                    {row.map((cell, ci) => (
+                      <td key={ci} style={{ padding: '9px 10px', color: ci === 0 ? 'var(--text-primary)' : 'var(--text-secondary)', fontWeight: ci === 0 ? 600 : 400 }}>
+                        {cell}
+                      </td>
+                    ))}
+                  </tr>
+                ))}
               </tbody>
             </table>
           </div>
         </div>
       )}
 
-      {/* VIEW: KOTIÄLY EMS STRATEGY */}
       {activeSubTab === 'ems_strategy' && (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 16 }}>
-          {/* Card 1: Nordpool Arbitrage */}
-          <div className="card" style={{ padding: '20px', background: 'rgba(15, 23, 42, 0.75)' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 12 }}>
-              <span style={{ fontSize: '1.8rem' }}>📈</span>
-              <div>
-                <h4 style={{ margin: 0, fontSize: '1.05rem', fontWeight: 800, color: '#38bdf8' }}>
-                  Pörssisähkö-Arbitraasi (Nordpool APC)
-                </h4>
-                <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>Automaattinen lataus & purku hintakäyrän mukaan</div>
+        <div className="card" style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <h3 style={{ margin: 0, fontSize: 16, fontWeight: 800 }}>🤖 Kotiäly ESS -älyohjauksen todellinen toimintalogiikka</h3>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 12 }}>
+            {[
+              {
+                title: '1. Bellman DP -optimoija (15 min Nord Pool)',
+                body: 'Laskee 60 s välein 24–48 h globaalin optimin huomioiden Herrforsin yösiirron (3,12 snt) ja päiväsiirron (5,11 snt), 85 % hyötysuhteen, 1,2 snt/kWh kulumisen sekä VRM ML + MET -kuormaennusteen.',
+              },
+              {
+                title: '2. Puhdas lataus (State 9) & 14 pv BMS-balansointi',
+                body: 'Lataustunneilla käytetään Victronin Keep Charged -tilaa (State 9), joka lataa tasaisesti tasan 95 % tavoitteeseen ilman 4–5 % hystereesiä. Kerran 14 päivässä akku ladataan halvimpaan yötuntiin 100 %:iin kennojen tasapainotusta varten.',
+              },
+              {
+                title: '3. 3-vaihenetotus & 16 A L1-mittarisuoja',
+                body: 'Purkutilassa PreventFeedback = 0 + Setpoint = +50 W antaa L1-vaiheen MultiPlus-II:n kumota L2- ja L3-kuormat. 2 sekunnin reaaliaikavahti rajaa L1-mittariviennin max 15,5 A:iin Carunan 16 A säännön mukaisesti.',
+              },
+              {
+                title: '4. Palo- & häkähätäsammutus (30 s valvonta)',
+                body: 'Akkuhuoneen ja teknisen tilan palo-/häkävaroittimien hälytys asettaa MultiPlus-II:n välittömästi Mode 4 (OFF) -tilaan, nollaa kaikki tehorajat, sammuttaa Saunan ja lukitsee järjestelmän manuaaliseen kuittaukseen asti.',
+              },
+            ].map((item) => (
+              <div key={item.title} style={{ background: 'rgba(2,6,23,0.45)', border: '1px solid rgba(255,255,255,0.08)', borderRadius: 12, padding: 14 }}>
+                <div style={{ fontWeight: 700, fontSize: 13.5, color: '#38bdf8', marginBottom: 6 }}>{item.title}</div>
+                <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', lineHeight: 1.5 }}>{item.body}</div>
               </div>
-            </div>
-            <p style={{ fontSize: '0.84rem', color: 'var(--text-secondary)', lineHeight: 1.5, margin: '0 0 14px 0' }}>
-              Kotiäly noutaa huomisen sähkön tuntihinnat klo 14:00. Algoritmi laskee automaattisesti edullisimmat 3–4 tuntia (tyypillisesti klo 01:00–05:00), jolloin akku ladataan täyteen halvalla sähköllä (esim. 1–3 snt/kWh).
-            </p>
-            <div style={{ padding: '10px', background: 'rgba(56, 189, 248, 0.08)', borderRadius: 8, border: '1px solid rgba(56, 189, 248, 0.2)', fontSize: '0.8rem', color: '#bae6fd' }}>
-              💡 <b>Säästöpotentiaali:</b> 15 kWh akulla päivittäinen hintaswing (1 snt ➔ 15 snt) säästää n. 2.10 € / päivä (n. 60–75 € / kk) pelkällä arbitraasilla ilman aurinkopaneeleitakin.
-            </div>
-          </div>
-
-          {/* Card 2: Peak Shaving & VILP Integration */}
-          <div className="card" style={{ padding: '20px', background: 'rgba(15, 23, 42, 0.75)' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 12 }}>
-              <span style={{ fontSize: '1.8rem' }}>🔥</span>
-              <div>
-                <h4 style={{ margin: 0, fontSize: '1.05rem', fontWeight: 800, color: '#f59e0b' }}>
-                  Tehohuippujen Leikkaus & VILP-integraatio
-                </h4>
-                <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>Lämpöpumpun ja akun saumaton yhteispeli</div>
-              </div>
-            </div>
-            <p style={{ fontSize: '0.84rem', color: 'var(--text-secondary)', lineHeight: 1.5, margin: '0 0 14px 0' }}>
-              Kun Panasonic 12 kW VILP käynnistää tehokkaan käyttövesisyklin tai kompressori nostaa kierroksia, akusto syöttää tehon ilman että kiinteistön sähkönostopiikki kasvaa valtakunnanverkosta.
-            </p>
-            <div style={{ padding: '10px', background: 'rgba(245, 158, 11, 0.08)', borderRadius: 8, border: '1px solid rgba(245, 158, 11, 0.2)', fontSize: '0.8rem', color: '#fde68a' }}>
-              ⚡ <b>Verkkotehon tasaus:</b> Estää pääsulakkeiden (3x35A) ylikuormituksen saunan (9kW), VILP:n ja autonlatauksen ollessa yhtä aikaa päällä.
-            </div>
-          </div>
-
-          {/* Card 3: Battery Health & Longevity Rules */}
-          <div className="card" style={{ padding: '20px', background: 'rgba(15, 23, 42, 0.75)' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 12 }}>
-              <span style={{ fontSize: '1.8rem' }}>🛡️</span>
-              <div>
-                <h4 style={{ margin: 0, fontSize: '1.05rem', fontWeight: 800, color: '#34d399' }}>
-                  Akun Eliniän Maksimointi (BMS Guard)
-                </h4>
-                <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>15–20 vuoden elinkaari optimoiduilla sykleillä</div>
-              </div>
-            </div>
-            <p style={{ fontSize: '0.84rem', color: 'var(--text-secondary)', lineHeight: 1.5, margin: '0 0 14px 0' }}>
-              LiFePO4-kemia kestää parhaiten, kun akkua ei pidetä tarpeettomasti 100% varaustilassa päiväkausia eikä pureta aivan nollaan. Kotiäly säätää dynaamiset varaustilarajat (DoD):
-            </p>
-            <ul style={{ margin: 0, paddingLeft: 18, fontSize: '0.82rem', color: 'var(--text-secondary)', lineHeight: 1.5 }}>
-              <li><b>Arkikäyttö:</b> 10% – 90% SoC (maksimoi kennojen syklikeston yli 6000 sykliin).</li>
-              <li><b>Myrskyvaroitus (Storm Guard):</b> Lataus 100% vain kun Ilmatieteen laitos varoittaa myrskystä tai katkoriskistä.</li>
-              <li><b>Tasapainotusjakso:</b> Akku nostetaan 100% kerran 14 vrk välein kennojen jännite-eron tasaamiseksi.</li>
-            </ul>
+            ))}
           </div>
         </div>
       )}
