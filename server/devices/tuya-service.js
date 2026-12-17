@@ -1962,6 +1962,158 @@ class TuyaService {
   }
 
   /**
+   * Sync a Zigbee2MQTT water leak sensor into the unified device list (replaces/enriches matching Tuya device)
+   */
+  syncZigbeeWaterLeak(friendlyName, ieeeAddr, payload = {}) {
+    if (!friendlyName) return;
+    const norm = this.cleanTopicName(friendlyName);
+    let dev = this.devices.find(
+      (d) =>
+        d.type === 'water_leak' &&
+        (d.id === `zigbee_leak_${norm}` ||
+          d.zigbeeIeee === ieeeAddr ||
+          this.cleanTopicName(d.name) === norm)
+    );
+
+    let changed = false;
+    if (!dev) {
+      dev = {
+        id: `zigbee_leak_${norm}`,
+        zigbeeIeee: ieeeAddr,
+        name: friendlyName,
+        type: 'water_leak',
+        category: 'sj',
+        model: 'Zigbee Water Leak',
+        product_name: 'Zigbee Water Leak Sensor',
+        online: true,
+        properties: { leak_detected: false },
+        update_time: Date.now(),
+      };
+      this.devices.push(dev);
+      this.devicesById.set(dev.id, dev);
+      changed = true;
+    } else {
+      dev.zigbeeIeee = ieeeAddr || dev.zigbeeIeee;
+      dev.product_name = 'Zigbee Water Leak Sensor';
+      dev.online = true;
+      dev.update_time = Date.now();
+    }
+
+    if (payload.water_leak !== undefined) {
+      const leak = payload.water_leak === true || payload.water_leak === 'true' || payload.water_leak === 1;
+      if (dev.properties.leak_detected !== leak) {
+        changed = true;
+        console.warn(`[ZIGBEE:WATER] ${leak ? '💧🚨 VESIVUOTO HAVAITTU' : '✅ Kuiva'}: ${dev.name}`);
+      }
+      dev.properties.leak_detected = leak;
+      db.updateState(`tuya/${norm}/leak_detected`, leak ? 'true' : 'false');
+    }
+    if (typeof payload.battery === 'number' && !isNaN(payload.battery)) {
+      dev.properties.battery = Math.round(payload.battery);
+    }
+    if (payload.battery_low !== undefined) {
+      dev.properties.battery_low = Boolean(payload.battery_low);
+    }
+
+    if (changed && this.wsBroadcast) {
+      this.wsBroadcast({
+        type: 'tuya_devices',
+        devices: this.getEnrichedDevices(),
+        sauna: this.getSaunaStatus(),
+        ts: Date.now(),
+      });
+    }
+  }
+
+  /**
+   * Sync a Zigbee2MQTT smoke / CO / gas detector into the unified device list
+   * and immediately trigger emergency shutdown (Sauna + Victron) on alarm.
+   */
+  syncZigbeeSmokeCo(friendlyName, ieeeAddr, payload = {}) {
+    if (!friendlyName) return;
+    const norm = this.cleanTopicName(friendlyName);
+    let dev = this.devices.find(
+      (d) =>
+        d.type === 'smoke_detector' &&
+        (d.id === `zigbee_smoke_${norm}` ||
+          d.zigbeeIeee === ieeeAddr ||
+          this.cleanTopicName(d.name) === norm)
+    );
+
+    let changed = false;
+    if (!dev) {
+      dev = {
+        id: `zigbee_smoke_${norm}`,
+        zigbeeIeee: ieeeAddr,
+        name: friendlyName,
+        type: 'smoke_detector',
+        category: 'ywbj',
+        model: 'Zigbee Smoke/CO',
+        product_name: 'Zigbee Smoke / CO Detector',
+        online: true,
+        properties: {
+          smoke_detected: false,
+          co_detected: false,
+          gas_detected: false,
+          alarm_active: false,
+          alarm_kind: 'normal',
+        },
+        update_time: Date.now(),
+      };
+      this.devices.push(dev);
+      this.devicesById.set(dev.id, dev);
+      changed = true;
+    } else {
+      dev.zigbeeIeee = ieeeAddr || dev.zigbeeIeee;
+      dev.product_name = 'Zigbee Smoke / CO Detector';
+      dev.online = true;
+      dev.update_time = Date.now();
+    }
+
+    const isTrue = (v) => v === true || v === 'true' || v === 1 || v === '1' || String(v ?? '').toLowerCase() === 'alarm';
+    const hasAlarmField =
+      payload.smoke !== undefined ||
+      payload.carbon_monoxide !== undefined ||
+      payload.gas !== undefined;
+
+    if (hasAlarmField) {
+      const smokeDetected = payload.smoke !== undefined ? isTrue(payload.smoke) : Boolean(dev.properties.smoke_detected);
+      const coDetected = payload.carbon_monoxide !== undefined ? isTrue(payload.carbon_monoxide) : Boolean(dev.properties.co_detected);
+      const gasDetected = payload.gas !== undefined ? isTrue(payload.gas) : Boolean(dev.properties.gas_detected);
+      const alarmActive = Boolean(smokeDetected || coDetected || gasDetected);
+
+      if (dev.properties.alarm_active !== alarmActive) {
+        changed = true;
+      }
+      dev.properties.smoke_detected = smokeDetected;
+      dev.properties.co_detected = coDetected;
+      dev.properties.gas_detected = gasDetected;
+      dev.properties.alarm_active = alarmActive;
+      dev.properties.alarm_kind = coDetected ? 'co' : smokeDetected ? 'smoke' : gasDetected ? 'gas' : 'normal';
+      this.syncDeviceToDb(dev);
+
+      if (alarmActive) {
+        this.checkFireCoEmergency().catch((err) => {
+          console.error('[ZIGBEE:SAFETY] Emergency shutdown error:', err.message);
+        });
+      }
+    }
+
+    if (typeof payload.battery === 'number' && !isNaN(payload.battery)) {
+      dev.properties.battery = Math.round(payload.battery);
+    }
+
+    if (changed && this.wsBroadcast) {
+      this.wsBroadcast({
+        type: 'tuya_devices',
+        devices: this.getEnrichedDevices(),
+        sauna: this.getSaunaStatus(),
+        ts: Date.now(),
+      });
+    }
+  }
+
+  /**
    * Return all smoke / CO / gas detectors currently reporting an active alarm.
    */
   getActiveSmokeCoAlarms() {

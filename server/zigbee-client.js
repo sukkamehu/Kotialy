@@ -58,7 +58,7 @@ function classifyDevice(device) {
       else if (ex.name === 'water_leak') types.add('water_leak');
       else if (ex.name === 'power') types.add('power_meter');
       else if (ex.name === 'illuminance') types.add('light_sensor');
-      else if (ex.name === 'smoke') types.add('smoke');
+      else if (ex.name === 'smoke' || ex.name === 'carbon_monoxide' || ex.name === 'gas') types.add('smoke');
       if (ex.features) scanExposes(ex.features);
     }
   }
@@ -187,6 +187,30 @@ function processSensorMessage(friendlyName, rawPayload) {
     updates.push({ prop, val: strVal });
   }
 
+  if (updates.length > 0) {
+    const regInfo = deviceRegistry[friendlyName];
+    const isWaterLeak = regInfo?.type === 'water_leak' || Object.prototype.hasOwnProperty.call(payload, 'water_leak');
+    const isSmokeCo =
+      regInfo?.type === 'smoke' ||
+      Object.prototype.hasOwnProperty.call(payload, 'smoke') ||
+      Object.prototype.hasOwnProperty.call(payload, 'carbon_monoxide') ||
+      Object.prototype.hasOwnProperty.call(payload, 'gas');
+
+    if (isWaterLeak || isSmokeCo) {
+      try {
+        const tuyaService = require('./devices/tuya-service');
+        if (isWaterLeak && tuyaService?.syncZigbeeWaterLeak) {
+          tuyaService.syncZigbeeWaterLeak(friendlyName, regInfo?.ieeeAddr || friendlyName, payload);
+        }
+        if (isSmokeCo && tuyaService?.syncZigbeeSmokeCo) {
+          tuyaService.syncZigbeeSmokeCo(friendlyName, regInfo?.ieeeAddr || friendlyName, payload);
+        }
+      } catch (err) {
+        console.warn('[Zigbee] Safety sensor sync error:', err.message);
+      }
+    }
+  }
+
   if (updates.length > 0 && wsBroadcastFn) {
     wsBroadcastFn({
       type: 'zigbee_update',
@@ -235,6 +259,18 @@ function handleDeviceRegistry(payload) {
   }
 
   deviceRegistry = newRegistry;
+
+  // Register any discovered Zigbee water-leak or smoke/CO sensors into tuyaService immediately
+  try {
+    const tuyaService = require('./devices/tuya-service');
+    for (const dev of Object.values(newRegistry)) {
+      if (dev.type === 'water_leak' && tuyaService?.syncZigbeeWaterLeak) {
+        tuyaService.syncZigbeeWaterLeak(dev.friendlyName, dev.ieeeAddr, {});
+      } else if (dev.type === 'smoke' && tuyaService?.syncZigbeeSmokeCo) {
+        tuyaService.syncZigbeeSmokeCo(dev.friendlyName, dev.ieeeAddr, {});
+      }
+    }
+  } catch (err) {}
 
   if (wsBroadcastFn) {
     wsBroadcastFn({
