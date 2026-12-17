@@ -273,6 +273,9 @@ function publishMqttLiveStates() {
     if (sauna.durationMinutes) {
       mqttClient.publish('tuya/sauna/duration', String(sauna.durationMinutes), { retain: true });
     }
+    if (sauna.doorOpen != null) {
+      mqttClient.publish('tuya/sauna/door_open', sauna.doorOpen ? '1' : '0', { retain: true });
+    }
   }
 }
 setInterval(publishMqttLiveStates, 2_000);

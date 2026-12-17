@@ -719,6 +719,10 @@ class TuyaService {
         if (this.saunaState.temperature != null) {
           mqttClient.publish('tuya/sauna/temperature', String(this.saunaState.temperature), { retain: true });
         }
+        const doorOpen = this.getSaunaDoorOpenState();
+        if (doorOpen != null) {
+          mqttClient.publish('tuya/sauna/door_open', doorOpen ? '1' : '0', { retain: true });
+        }
         if (this.saunaState.humidity != null) {
           mqttClient.publish('tuya/sauna/humidity', String(this.saunaState.humidity), { retain: true });
         }
@@ -1895,6 +1899,9 @@ class TuyaService {
     if (typeof battery === 'number' && !isNaN(battery)) {
       this.saunaState.doorBattery = battery;
     }
+    if (changed) {
+      this.publishSaunaMqtt();
+    }
     if (changed && this.wsBroadcast) {
       this.wsBroadcast({
         type: 'tuya_devices',
@@ -1972,7 +1979,10 @@ class TuyaService {
         this.syncDeviceToDb(existing);
       }
 
-      if (changed && this.wsBroadcast) {
+      if (changed) {
+      this.publishSaunaMqtt();
+    }
+    if (changed && this.wsBroadcast) {
         this.wsBroadcast({
           type: 'tuya_devices',
           devices: this.getEnrichedDevices(),

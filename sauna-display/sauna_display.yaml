@@ -154,6 +154,18 @@ mqtt:
             else if (x == "saunakulta") id(light_preset_idx) = 3;
             else if (x == "lammin") id(light_preset_idx) = 4;
             else if (x == "kirkas") id(light_preset_idx) = 5;
+    - topic: tuya/sauna/door_open
+      then:
+        - lambda: |-
+            bool open = (x == "1" || x == "true" || x == "OPEN");
+            id(sauna_door_open) = open;
+            id(sauna_door_known) = true;
+    - topic: panasonic_heat_pump/tuya/sauna/door_open
+      then:
+        - lambda: |-
+            bool open = (x == "1" || x == "true" || x == "OPEN");
+            id(sauna_door_open) = open;
+            id(sauna_door_known) = true;
 
 # ─── Fonts ──────────────────────────────────────────────────────────────────
 font:
@@ -316,6 +328,14 @@ globals:
     type: int
     restore_value: no
     initial_value: "1"
+  - id: sauna_door_open
+    type: bool
+    restore_value: no
+    initial_value: "false"
+  - id: sauna_door_known
+    type: bool
+    restore_value: no
+    initial_value: "false"
 
 # ─── 2-Stage Auto-Dimming & Sleep Timer ────────────────────────────────────
 interval:
@@ -410,6 +430,11 @@ touchscreen:
                 id(last_touch_ts) = now;
 
                 if (!id(sauna_is_on)) {
+                  // Block starting sauna if door sensor reports door open
+                  if (id(sauna_door_known) && id(sauna_door_open)) {
+                    ESP_LOGW("sauna", "Start blocked: sauna door is open");
+                    return;
+                  }
                   id(mqtt_client).publish("cmnd/sauna/power", "105");
                   id(sauna_is_on) = true;
                   id(sauna_remaining_min) = 105;
@@ -447,6 +472,18 @@ display:
       // Title
       it.printf(8, 5, id(font_title), id(col_accent_amber), "SAUNA OHJAUSKESKUS");
 
+      // Door status pill in header (x: 188..262)
+      bool door_known = id(sauna_door_known);
+      bool door_open = door_known && id(sauna_door_open);
+      if (door_known) {
+        Color d_bg = door_open ? Color(115, 24, 24) : Color(16, 72, 36);
+        Color d_bd = door_open ? id(col_accent_red) : id(col_accent_green);
+        Color d_tx = door_open ? Color(255, 195, 195) : Color(175, 245, 200);
+        it.filled_rectangle(186, 4, 76, 18, d_bg);
+        it.rectangle(186, 4, 76, 18, d_bd);
+        it.printf(224, 6, id(font_sm), d_tx, TextAlign::TOP_CENTER, door_open ? "OVI AUKI" : "OVI KIINNI");
+      }
+
       // Time & Status
       auto time = id(sntp_time).now();
       if (time.is_valid()) {
@@ -457,13 +494,13 @@ display:
 
       // ─── Left Card: Sauna Lämpö & Tila (x: 8..156, y: 32..164) ───────────
       bool is_on = id(sauna_is_on);
-      Color s_border = is_on ? id(col_accent_orange) : id(col_card_border);
-      Color s_bg = is_on ? Color(35, 20, 15) : id(col_card_bg);
+      Color s_border = is_on ? id(col_accent_orange) : (door_open ? id(col_accent_red) : id(col_card_border));
+      Color s_bg = is_on ? Color(35, 20, 15) : (door_open ? Color(42, 16, 18) : id(col_card_bg));
 
       it.filled_rectangle(8, 32, 148, 130, s_bg);
       it.rectangle(8, 32, 148, 130, s_border);
 
-      it.printf(16, 38, id(font_sm), is_on ? id(col_accent_orange) : id(col_text_muted), "SAUNAN LÄMPÖTILA");
+      it.printf(16, 38, id(font_sm), is_on ? id(col_accent_orange) : (door_open ? id(col_accent_red) : id(col_text_muted)), "SAUNAN LÄMPÖTILA");
       
       // Hero Temperature
       it.printf(16, 56, id(font_hero), is_on ? id(col_accent_orange) : id(col_text_main), "%.0f°C", id(sauna_temp));
@@ -481,9 +518,12 @@ display:
         } else {
           it.printf(16, 138, id(font_sm), id(col_accent_amber), "Tavoite ~70°C");
         }
+      } else if (door_open) {
+        it.printf(16, 120, id(font_title), id(col_accent_red), "OVI AUKI");
+        it.printf(16, 138, id(font_sm), Color(255, 180, 180), "Sulje ovi ensin");
       } else {
         it.printf(16, 120, id(font_title), id(col_text_muted), "VALMIUSTILASSA");
-        it.printf(16, 138, id(font_sm), id(col_text_muted), "Kiuas vapaa");
+        it.printf(16, 138, id(font_sm), door_known ? id(col_accent_green) : id(col_text_muted), door_known ? "Ovi kiinni · Vapaa" : "Kiuas vapaa");
       }
 
       // ─── Right Card: Sähkön Hinta (x: 164..312, y: 32..164) ─────────────
@@ -515,7 +555,13 @@ display:
       }
 
       // ─── Bottom Row: Sauna Toggle (x: 8..214) + Light Mode (x: 222..312) ─
-      if (!is_on) {
+      if (!is_on && door_open) {
+        // Locked Start Button when door is open (206 x 66)
+        it.filled_rectangle(8, 168, 206, 66, Color(68, 28, 32));
+        it.rectangle(8, 168, 206, 66, id(col_accent_red));
+        it.printf(111, 178, id(font_btn), Color(255, 190, 190), TextAlign::TOP_CENTER, "OVI AUKI");
+        it.printf(111, 206, id(font_sm), Color(240, 165, 165), TextAlign::TOP_CENTER, "Sulje saunan ovi ensin");
+      } else if (!is_on) {
         // Green Start Button (206 x 66)
         it.filled_rectangle(8, 168, 206, 66, id(col_accent_green));
         it.rectangle(8, 168, 206, 66, Color(255, 255, 255));
