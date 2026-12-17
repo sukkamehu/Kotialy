@@ -110,13 +110,45 @@ function processSensorMessage(friendlyName, rawPayload) {
 
     // Bridge common sensors to tuya/* topics so APC, dashboards and alerts receive live Zigbee telemetry
     const norm = friendlyName.toLowerCase().replace(/[äå]/g, 'a').replace(/[ö]/g, 'o').trim();
+    const regInfo = deviceRegistry[friendlyName];
+    const ieeeLower = String(regInfo?.ieeeAddr || friendlyName || '').toLowerCase();
+    const isSaunaDoorSensor =
+      ieeeLower === '0xa4c138fd0d1e226c' ||
+      (norm.includes('sauna') && (norm.includes('ovi') || norm.includes('door')));
+
+    if (isSaunaDoorSensor) {
+      if (prop === 'contact') {
+        // Zigbee2MQTT contact sensor: true = closed, false = open
+        const isOpen = val === false || val === 'false' || val === 0 || val === '0';
+        updateState('tuya/sauna/door_contact', String(Boolean(val)));
+        updateState('tuya/sauna/door_open', isOpen ? 'true' : 'false');
+        updateState('tuya/sauna/door_updated_at', String(Date.now()));
+        try {
+          const tuyaService = require('./devices/tuya-service');
+          if (tuyaService?.updateSaunaDoor) {
+            tuyaService.updateSaunaDoor(isOpen, null);
+          }
+        } catch (err) {}
+      } else if (prop === 'battery' && typeof val === 'number') {
+        updateState('tuya/sauna/door_battery', String(Math.round(val)));
+        try {
+          const tuyaService = require('./devices/tuya-service');
+          if (tuyaService?.updateSaunaDoor) {
+            tuyaService.updateSaunaDoor(null, Math.round(val));
+          }
+        } catch (err) {}
+      }
+    }
+
     let aliasSlug = null;
-    if (norm.includes('sauna')) aliasSlug = 'sauna';
-    else if (norm.includes('alakerta')) aliasSlug = 'alakerta';
-    else if (norm.includes('ylakerta') || norm.includes('tyohuone')) aliasSlug = 'ylakerran_tyohuone';
-    else if (norm.includes('autotalli')) aliasSlug = 'autotalli';
-    else if (norm.includes('pikkuvarasto')) aliasSlug = 'pikkuvarasto';
-    else if (norm.includes('isovarasto') || norm === 'varasto') aliasSlug = 'isovarasto';
+    if (!isSaunaDoorSensor) {
+      if (norm.includes('sauna')) aliasSlug = 'sauna';
+      else if (norm.includes('alakerta')) aliasSlug = 'alakerta';
+      else if (norm.includes('ylakerta') || norm.includes('tyohuone')) aliasSlug = 'ylakerran_tyohuone';
+      else if (norm.includes('autotalli')) aliasSlug = 'autotalli';
+      else if (norm.includes('pikkuvarasto')) aliasSlug = 'pikkuvarasto';
+      else if (norm.includes('isovarasto') || norm === 'varasto') aliasSlug = 'isovarasto';
+    }
 
     if (aliasSlug) {
       const aliasTopic = `tuya/${aliasSlug}/${prop}`;

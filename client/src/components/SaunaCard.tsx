@@ -228,6 +228,9 @@ export function SaunaCard({ readOnly = false }: SaunaCardProps) {
 
   const isOn = Boolean(sauna?.isOn);
   const isScheduled = !isOn && Boolean(sauna?.scheduledStartAt);
+  const isDoorOpen = sauna?.doorOpen === true;
+  const isDoorClosed = sauna?.doorOpen === false;
+  const startBlockedByDoor = !isOn && selectedDelay === 0 && isDoorOpen;
 
   // Calculate live countdown for active heating
   let remainingMs = 0;
@@ -408,6 +411,30 @@ export function SaunaCard({ readOnly = false }: SaunaCardProps) {
                   border: '1px solid rgba(255, 255, 255, 0.1)',
                 }}>
                   Pois päältä
+                </span>
+              )}
+              {(isDoorOpen || isDoorClosed) && (
+                <span
+                  title={
+                    isDoorOpen
+                      ? 'Saunan ovi on auki — etäkäynnistys on estetty turvallisuussyistä'
+                      : `Saunan ovi on kiinni${sauna?.doorBattery != null ? ` · Paristo ${sauna.doorBattery}%` : ''}`
+                  }
+                  style={{
+                    fontSize: 11,
+                    fontWeight: 700,
+                    padding: '2px 8px',
+                    borderRadius: 12,
+                    background: isDoorOpen ? 'rgba(239, 68, 68, 0.18)' : 'rgba(34, 197, 94, 0.14)',
+                    color: isDoorOpen ? '#f87171' : '#4ade80',
+                    border: isDoorOpen ? '1px solid rgba(239, 68, 68, 0.45)' : '1px solid rgba(34, 197, 94, 0.35)',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 4,
+                  }}
+                >
+                  <span>🚪</span>
+                  {isDoorOpen ? 'Ovi auki' : 'Ovi kiinni'}
                 </span>
               )}
             </div>
@@ -1293,24 +1320,42 @@ export function SaunaCard({ readOnly = false }: SaunaCardProps) {
               Kiuas kytkeytyy automaattisesti päälle klo <strong>{scheduledStartTimeStr}</strong> ja lämpiää klo <strong>{scheduledEndTimeStr}</strong> asti ({((sauna?.scheduledDurationMinutes || 90) / 60).toString().replace('.', ',')} h).
             </div>
 
+            {isDoorOpen && (
+              <div style={{
+                fontSize: 11.5,
+                color: '#fca5a5',
+                background: 'rgba(239, 68, 68, 0.14)',
+                border: '1px solid rgba(239, 68, 68, 0.3)',
+                borderRadius: 8,
+                padding: '6px 10px',
+              }}>
+                🚪 Saunan ovi on auki — sulje ovi ennen käynnistysaikaa tai ajastettu käynnistys estetään.
+              </div>
+            )}
+
             {!readOnly && (
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginTop: 4 }}>
                 <button
                   type="button"
                   onClick={() => setSaunaPower(true, sauna?.scheduledDurationMinutes || selectedDuration)}
-                  disabled={actionLoading}
+                  disabled={actionLoading || isDoorOpen}
+                  title={isDoorOpen ? 'Sulje saunan ovi ennen käynnistystä' : undefined}
                   style={{
                     padding: '8px 12px',
                     borderRadius: 8,
                     fontSize: 12,
                     fontWeight: 700,
-                    background: 'linear-gradient(135deg, #f59e0b 0%, #d97706 100%)',
-                    border: '1px solid rgba(245, 158, 11, 0.4)',
-                    color: '#fff',
-                    cursor: actionLoading ? 'wait' : 'pointer',
+                    background: isDoorOpen
+                      ? 'rgba(100, 116, 139, 0.25)'
+                      : 'linear-gradient(135deg, #f59e0b 0%, #d97706 100%)',
+                    border: isDoorOpen
+                      ? '1px solid rgba(239, 68, 68, 0.35)'
+                      : '1px solid rgba(245, 158, 11, 0.4)',
+                    color: isDoorOpen ? '#fca5a5' : '#fff',
+                    cursor: isDoorOpen ? 'not-allowed' : actionLoading ? 'wait' : 'pointer',
                   }}
                 >
-                  ⚡ Käynnistä heti
+                  {isDoorOpen ? '🚪 Ovi auki' : '⚡ Käynnistä heti'}
                 </button>
                 <button
                   type="button"
@@ -1420,26 +1465,34 @@ export function SaunaCard({ readOnly = false }: SaunaCardProps) {
           <button
             type="button"
             onClick={handleToggleClick}
-            disabled={actionLoading}
+            disabled={actionLoading || startBlockedByDoor}
+            title={startBlockedByDoor ? 'Sulje saunan ovi ennen etäkäynnistystä' : undefined}
             style={{
               width: '100%',
               padding: '14px 20px',
               borderRadius: 12,
-              border: isOn
+              border: startBlockedByDoor
+                ? '1px solid rgba(239, 68, 68, 0.45)'
+                : isOn
                 ? '1px solid rgba(239, 68, 68, 0.5)'
                 : selectedDelay > 0
                 ? '1px solid rgba(56, 189, 248, 0.5)'
                 : '1px solid rgba(245, 158, 11, 0.5)',
-              background: isOn
+              background: startBlockedByDoor
+                ? 'rgba(239, 68, 68, 0.16)'
+                : isOn
                 ? 'linear-gradient(135deg, #ef4444 0%, #dc2626 100%)'
                 : selectedDelay > 0
                 ? 'linear-gradient(135deg, #0284c7 0%, #0369a1 100%)'
                 : 'linear-gradient(135deg, #f59e0b 0%, #d97706 100%)',
-              color: '#fff',
+              color: startBlockedByDoor ? '#fca5a5' : '#fff',
               fontSize: 15,
               fontWeight: 700,
-              cursor: actionLoading ? 'wait' : 'pointer',
-              boxShadow: isOn
+              cursor: actionLoading ? 'wait' : startBlockedByDoor ? 'not-allowed' : 'pointer',
+              opacity: startBlockedByDoor ? 0.85 : 1,
+              boxShadow: startBlockedByDoor
+                ? 'none'
+                : isOn
                 ? '0 4px 20px rgba(239, 68, 68, 0.4)'
                 : selectedDelay > 0
                 ? '0 4px 20px rgba(2, 132, 199, 0.35)'
@@ -1453,6 +1506,11 @@ export function SaunaCard({ readOnly = false }: SaunaCardProps) {
           >
             {actionLoading ? (
               <span>⏳ Käsitellään ohjauspyyntöä...</span>
+            ) : startBlockedByDoor ? (
+              <>
+                <span>🚪</span>
+                <span>OVI AUKI — SULJE SAUNAN OVI ENNEN KÄYNNISTYSTÄ</span>
+              </>
             ) : isOn ? (
               <>
                 <span>⏹️</span>

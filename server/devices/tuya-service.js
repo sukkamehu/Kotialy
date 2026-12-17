@@ -52,6 +52,10 @@ class TuyaService {
       energy: 0,
       lastSeen: null,
       lastAction: null,
+      doorOpen: null,
+      doorBattery: null,
+      doorUpdatedAt: null,
+      doorSensorId: '0xa4c138fd0d1e226c',
     };
   }
 
@@ -571,12 +575,16 @@ class TuyaService {
    * Control Sauna Relay with strict safety duration limit
    */
   async setSaunaPower(turnOn, durationMinutes = 180) {
-    // Safety block: never allow turning sauna ON while a smoke / CO alarm is active
+    // Safety block 1: never allow turning sauna ON while a smoke / CO alarm is active
     if (turnOn) {
       const activeAlarms = this.getActiveSmokeCoAlarms();
       if (activeAlarms.length > 0) {
         const names = activeAlarms.map((d) => d.name).join(', ');
         throw new Error(`Saunan käynnistys estetty: palo- / häkävaroittimen hälytys aktiivinen (${names})!`);
+      }
+      // Safety block 2: never allow remote-starting sauna while the sauna door is open
+      if (this.isSaunaDoorOpen()) {
+        throw new Error('Saunan etäkäynnistys estetty: saunan ovi on auki! Sulje ovi ennen käynnistystä.');
       }
     }
 
@@ -927,6 +935,7 @@ class TuyaService {
 
     return {
       ...this.saunaState,
+      doorOpen: this.getSaunaDoorOpenState(),
       remainingMinutes,
       remainingSeconds,
       scheduledRemainingSeconds,
@@ -955,11 +964,36 @@ class TuyaService {
     if (!this.saunaState.isOn && this.saunaState.scheduledStartAt) {
       if (now >= this.saunaState.scheduledStartAt) {
         const duration = this.saunaState.scheduledDurationMinutes || 90;
-        console.log(`[TUYA] 🚀 Ajastettu saunan käynnistys aktivoituu nyt (${duration} min kesto).`);
         this.saunaState.scheduledStartAt = null;
         this.saunaState.scheduledDurationMinutes = null;
         db.updateState('tuya/sauna/scheduled_start_at', '0');
         db.updateState('tuya/sauna/scheduled_duration', '0');
+
+        // Safety interlock: block scheduled start if sauna door is open
+        if (this.isSaunaDoorOpen()) {
+          console.warn('[TUYA] 🚪 Ajastettu saunan käynnistys estetty: saunan ovi on auki!');
+          try {
+            const notificationService = require('../notification-service');
+            await notificationService.sendNotification({
+              title: '🚪 Saunan ajastettu käynnistys estetty',
+              body: 'Saunan ovi on auki — kiuasta ei käynnistetty turvallisuussyistä. Sulje ovi ja käynnistä uudelleen.',
+              severity: 'warning',
+              type: 'sauna',
+              url: '/',
+            });
+          } catch { }
+          if (this.wsBroadcast) {
+            this.wsBroadcast({
+              type: 'tuya_devices',
+              devices: this.getEnrichedDevices(),
+              sauna: this.getSaunaStatus(),
+              ts: Date.now(),
+            });
+          }
+          return;
+        }
+
+        console.log(`[TUYA] 🚀 Ajastettu saunan käynnistys aktivoituu nyt (${duration} min kesto).`);
         try {
           await this.setSaunaPower(true, duration);
         } catch (err) {
@@ -1812,6 +1846,62 @@ class TuyaService {
       }
     } catch (err) {
       console.warn('[TUYA:SAUNA_GLOW] Error updating sauna glow:', err.message);
+    }
+  }
+
+  /**
+   * Read current sauna door open state (true = open, false = closed, null = unknown).
+   * Falls back to persisted DB state so the interlock survives server restarts.
+   */
+  getSaunaDoorOpenState() {
+    if (typeof this.saunaState.doorOpen === 'boolean') {
+      return this.saunaState.doorOpen;
+    }
+    try {
+      const row = db.getState('tuya/sauna/door_open');
+      if (row && (row.value === 'true' || row.value === 'false')) {
+        this.saunaState.doorOpen = row.value === 'true';
+        const batRow = db.getState('tuya/sauna/door_battery');
+        if (batRow && !isNaN(Number(batRow.value))) {
+          this.saunaState.doorBattery = Number(batRow.value);
+        }
+        const tsRow = db.getState('tuya/sauna/door_updated_at');
+        if (tsRow && !isNaN(Number(tsRow.value))) {
+          this.saunaState.doorUpdatedAt = Number(tsRow.value);
+        }
+        return this.saunaState.doorOpen;
+      }
+    } catch { }
+    return null;
+  }
+
+  isSaunaDoorOpen() {
+    return this.getSaunaDoorOpenState() === true;
+  }
+
+  /**
+   * Live update from Zigbee2MQTT sauna door sensor (0xa4c138fd0d1e226c).
+   */
+  updateSaunaDoor(isOpen, battery = null) {
+    let changed = false;
+    if (typeof isOpen === 'boolean') {
+      if (this.saunaState.doorOpen !== isOpen) {
+        console.log(`[TUYA:SAUNA] 🚪 Saunan ovi -> ${isOpen ? 'AUKI (etäkäynnistys estetty)' : 'KIINNI (käynnistys sallittu)'}`);
+        changed = true;
+      }
+      this.saunaState.doorOpen = isOpen;
+      this.saunaState.doorUpdatedAt = Date.now();
+    }
+    if (typeof battery === 'number' && !isNaN(battery)) {
+      this.saunaState.doorBattery = battery;
+    }
+    if (changed && this.wsBroadcast) {
+      this.wsBroadcast({
+        type: 'tuya_devices',
+        devices: this.getEnrichedDevices(),
+        sauna: this.getSaunaStatus(),
+        ts: Date.now(),
+      });
     }
   }
 

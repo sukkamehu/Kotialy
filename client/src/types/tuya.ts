@@ -89,6 +89,9 @@ export interface SaunaState {
   maxMinutes: number;
   lastSeen: number | null;
   lastAction: string | null;
+  doorOpen?: boolean | null;
+  doorBattery?: number | null;
+  doorUpdatedAt?: number | null;
   session?: SaunaSession | null;
   yearlyStats?: SaunaYearlyStats | null;
 }
