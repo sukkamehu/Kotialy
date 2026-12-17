@@ -17,6 +17,8 @@ class TuyaLocalService {
     this.registerKnownDevice('bfee1ec43ebb997b0c12ru', '192.168.68.78', '3.5'); // Ulkovalot 2 (迷你MINI通断器1路)
     this.registerKnownDevice('bfb6ed442015162bc97kca', '192.168.68.58', '3.5'); // Kiertovesipumppu
     this.registerKnownDevice('bf48a78786f87488b4otcg', '192.168.68.62', '3.4'); // Energy+ Älypistorasia Home Connect IP20
+    this.registerKnownDevice('bf13f2d77b1ba3f1cfhv4h', '192.168.68.75', '3.5'); // Kattovalo 2 (Sauna)
+    this.registerKnownDevice('bf40483433d60b29d5xfe5', '192.168.68.71', '3.5'); // Kattovalo 3 (Sauna)
 
     this.loadKeys();
   }
@@ -77,6 +79,104 @@ class TuyaLocalService {
 
   isDeviceSupportedLocally(deviceId) {
     return Boolean(this.getKey(deviceId));
+  }
+
+  hasKnownIp(deviceId) {
+    return this.knownDevices.has(deviceId);
+  }
+
+  /**
+   * Persist refreshed local_key discovered from Tuya Cloud into tuya_keys.json
+   */
+  updateKey(deviceId, newKey, meta = {}) {
+    if (!deviceId || !newKey) return false;
+    const prev = this.keys[deviceId]?.key;
+    if (prev === newKey) return false;
+
+    this.keys[deviceId] = {
+      ...(this.keys[deviceId] || {}),
+      name: meta.name || this.keys[deviceId]?.name || deviceId,
+      key: newKey,
+      category: meta.category || this.keys[deviceId]?.category || '',
+      product: meta.product || this.keys[deviceId]?.product || '',
+    };
+    this.offlineDevices.delete(deviceId);
+    console.log(`[TUYA:LOCAL] 🔑 Päivitettiin paikallinen salausavain laitteelle ${this.keys[deviceId].name} (${deviceId})`);
+
+    try {
+      if (this.keysPath) {
+        fs.writeFileSync(this.keysPath, JSON.stringify(this.keys, null, 2), 'utf8');
+      }
+    } catch (err) {
+      console.warn(`[TUYA:LOCAL] Avaintiedoston tallennus epäonnistui (${this.keysPath}):`, err.message);
+    }
+    return true;
+  }
+
+  /**
+   * Set multiple DPS values locally via direct TCP (port 6668) — e.g. RGBCW lights
+   */
+  async setDps(deviceId, dpsMap, options = {}) {
+    const key = this.getKey(deviceId);
+    if (!key) {
+      throw new Error(`Ei paikallista avainta laitteelle ${deviceId}`);
+    }
+
+    let ip = options.ip || this.knownDevices.get(deviceId) || null;
+    let version = options.version || this.deviceVersions.get(deviceId) || '3.3';
+
+    if (!ip) {
+      const offlineUntil = this.offlineDevices.get(deviceId) || 0;
+      if (Date.now() < offlineUntil) {
+        throw new Error(`Laite ${this.getName(deviceId)} ei vastaa lähiverkossa (offline-tila)`);
+      }
+    }
+
+    const dev = new TuyAPI({
+      id: deviceId,
+      key,
+      ip: ip || undefined,
+      version: version || undefined,
+      issueRefreshOnConnect: false,
+    });
+
+    dev.on('error', () => { });
+
+    try {
+      if (!ip) {
+        await dev.find({ timeout: 1.5 });
+        ip = dev.device.ip;
+        version = dev.device.version || '3.3';
+        this.registerKnownDevice(deviceId, ip, version);
+      }
+
+      await Promise.race([
+        dev.connect(),
+        new Promise((_, reject) => setTimeout(() => reject(new Error('Yhteysaikakatkaisu')), 1800)),
+      ]);
+
+      await Promise.race([
+        dev.set({ multiple: true, data: dpsMap }),
+        new Promise((_, reject) => setTimeout(() => reject(new Error('Komento aikakatkaistiin')), 2500)),
+      ]);
+
+      console.log(`[TUYA:LOCAL] ✅ ${this.getName(deviceId)} (${ip}) DPS päivitetty paikallisesti`);
+
+      setTimeout(() => {
+        try { dev.disconnect(); } catch (_) { }
+      }, 300);
+
+      return {
+        success: true,
+        local: true,
+        ip,
+        deviceId,
+        name: this.getName(deviceId),
+      };
+    } catch (err) {
+      try { dev.disconnect(); } catch (_) { }
+      throw new Error(`Paikallinen Tuya DPS-ohjaus epäonnistui (${deviceId} @ ${ip || 'unknown'}): ${err.message}`);
+    }
   }
 
   /**

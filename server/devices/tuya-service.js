@@ -112,8 +112,15 @@ class TuyaService {
     });
 
     const data = await res.json();
-    if (data.code === 28841004) {
-      this.cloudQuotaExhaustedUntil = Date.now() + 5 * 60 * 1000;
+    if (
+      data.code === 28841004 ||
+      data.code === 28841002 ||
+      String(data.msg || '').toLowerCase().includes('quota is exhausted')
+    ) {
+      if (Date.now() >= this.cloudQuotaExhaustedUntil) {
+        console.warn(`[TUYA] ⚠️ Tuya Cloud -kiintiö täynnä (${data.msg || data.code}) — pilvipollaus tauolla 30 min`);
+      }
+      this.cloudQuotaExhaustedUntil = Date.now() + 30 * 60 * 1000;
     }
 
     if (!data.success && (data.code === 1010 || data.code === 1004)) {
@@ -151,6 +158,7 @@ class TuyaService {
    */
   async fetchDevices() {
     if (this.isPolling) return this.devices;
+    if (Date.now() < this.cloudQuotaExhaustedUntil) return this.devices;
     this.isPolling = true;
 
     try {
@@ -177,6 +185,13 @@ class TuyaService {
       let saunaRelayStatus = null;
 
       for (const d of rawList) {
+        if (d.id && d.local_key) {
+          tuyaLocal.updateKey(d.id, d.local_key, {
+            name: d.name,
+            category: d.category,
+            product: d.product_name,
+          });
+        }
         if (this.isIgnoredDevice(d.name) || this.isIgnoredDevice(d.product_name)) {
           continue;
         }
@@ -1206,14 +1221,14 @@ class TuyaService {
         console.warn('[TUYA] Cloud fetch skipped or quota reached, continuing with local devices:', err.message);
       });
 
-      // Poll cloud every 180 seconds for any non-local devices
-      const pollInterval = parseInt(process.env.TUYA_POLL_INTERVAL_MS) || 180000;
+      // Poll cloud every 30 min for any non-local devices (all critical devices are local/Zigbee; preserves free $0.20/mo quota)
+      const pollInterval = parseInt(process.env.TUYA_POLL_INTERVAL_MS) || 1800000;
       this.pollTimer = setInterval(() => {
         this.fetchDevices().catch(() => { });
       }, pollInterval);
 
-      // Fast dedicated safety poll (every 30s) for smoke / CO / gas detectors via 1 lightweight batch call
-      const smokePollInterval = parseInt(process.env.TUYA_SMOKE_POLL_INTERVAL_MS) || 30000;
+      // Dedicated safety poll (every 3 min) for smoke / CO / gas detectors via 1 lightweight batch call (~14.4k calls/mo)
+      const smokePollInterval = parseInt(process.env.TUYA_SMOKE_POLL_INTERVAL_MS) || 180000;
       this.smokePollTimer = setInterval(() => {
         this.pollSmokeCoDetectors().catch(() => { });
       }, smokePollInterval);
@@ -1628,33 +1643,67 @@ class TuyaService {
     if (ids.length === 0) return { success: true };
 
     const commands = [];
+    const localDps = {};
     if (power !== undefined) {
-      commands.push({ code: 'switch_led', value: Boolean(power) });
+      const p = Boolean(power);
+      commands.push({ code: 'switch_led', value: p });
+      localDps['20'] = p;
     }
     if (mode) {
       commands.push({ code: 'work_mode', value: mode });
+      localDps['21'] = mode;
     }
     if (brightness !== undefined) {
       const b = Math.min(1000, Math.max(10, Math.round(brightness)));
       commands.push({ code: 'bright_value_v2', value: b });
+      localDps['22'] = b;
     }
     if (colorTemp !== undefined) {
       const t = Math.min(1000, Math.max(0, Math.round(colorTemp)));
       commands.push({ code: 'temp_value_v2', value: t });
+      localDps['23'] = t;
     }
     if (colorHsv) {
-      const hsvVal = typeof colorHsv === 'string' ? colorHsv : JSON.stringify({
-        h: Math.round(colorHsv.h || 0),
-        s: Math.round(colorHsv.s != null ? colorHsv.s : 1000),
-        v: Math.round(colorHsv.v != null ? colorHsv.v : 1000),
-      });
-      commands.push({ code: 'colour_data_v2', value: hsvVal });
-      if (!mode) commands.push({ code: 'work_mode', value: 'colour' });
+      const hsvObj = typeof colorHsv === 'string' ? JSON.parse(colorHsv) : colorHsv;
+      const h = Math.min(360, Math.max(0, Math.round(hsvObj.h || 0)));
+      const s = Math.min(1000, Math.max(0, Math.round(hsvObj.s != null ? hsvObj.s : 1000)));
+      const v = Math.min(1000, Math.max(10, Math.round(hsvObj.v != null ? hsvObj.v : 1000)));
+      commands.push({ code: 'colour_data_v2', value: JSON.stringify({ h, s, v }) });
+      localDps['24'] =
+        h.toString(16).padStart(4, '0') +
+        s.toString(16).padStart(4, '0') +
+        v.toString(16).padStart(4, '0');
+      if (!mode) {
+        commands.push({ code: 'work_mode', value: 'colour' });
+        localDps['21'] = 'colour';
+      }
     }
 
     if (commands.length === 0) return { success: true };
-    const results = await Promise.allSettled(ids.map(id => this.sendCommand(id, commands)));
-    return { success: true, results };
+
+    const results = await Promise.allSettled(
+      ids.map(async (id) => {
+        // 1. Try local LAN control first (zero cloud calls, ~150ms)
+        if (tuyaLocal.isDeviceSupportedLocally(id) && tuyaLocal.hasKnownIp(id)) {
+          try {
+            return await tuyaLocal.setDps(id, localDps);
+          } catch (localErr) {
+            console.warn(`[TUYA:LIGHTS] Paikallinen ohjaus epäonnistui (${id}): ${localErr.message}`);
+          }
+        }
+        // 2. Fallback to Tuya Cloud
+        if (Date.now() < this.cloudQuotaExhaustedUntil) {
+          throw new Error(`Valo ${id}: paikallinen avain vanhentunut ja Tuya Cloud -kiintiö täynnä`);
+        }
+        return this.sendCommand(id, commands);
+      })
+    );
+
+    const failures = results.filter((r) => r.status === 'rejected');
+    if (failures.length > 0) {
+      console.warn(`[TUYA:LIGHTS] ⚠️ ${failures.length}/${ids.length} valokomentoa epäonnistui:`, failures.map((f) => f.reason?.message || f.reason).join(' | '));
+    }
+    return { success: failures.length < ids.length, results };
   }
 
   /**
