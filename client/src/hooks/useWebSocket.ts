@@ -204,6 +204,7 @@ export function useWebSocket(): UseWebSocketReturn {
           const msg: WsMessage = JSON.parse(event.data);
           handleMessage(msg);
           try {
+            window.dispatchEvent(new CustomEvent('kotialy:ws', { detail: msg }));
             window.postMessage(msg, '*');
           } catch {}
         } catch {
@@ -297,14 +298,14 @@ export function useWebSocket(): UseWebSocketReturn {
     }
   }, [scheduleFlush]);
 
-  // Handle visibilitychange / sleep wake / online events
+  // Handle visibilitychange / sleep wake / focus / online events
   useEffect(() => {
     const handleWakeOrOnline = () => {
       if (document.visibilityState === 'visible') {
         const idleTime = Date.now() - lastActivityRef.current;
         const rs = wsRef.current?.readyState;
 
-        // If disconnected or if idle longer than a heartbeat cycle (tab slept), force reconnect
+        // If disconnected or if idle longer than a heartbeat cycle (tab slept), force reconnect immediately
         if (!wsRef.current || rs !== WebSocket.OPEN || idleTime > PING_INTERVAL + HEARTBEAT_TIMEOUT) {
           if (wsRef.current) {
             try { wsRef.current.close(); } catch { /* ignore */ }
@@ -312,10 +313,10 @@ export function useWebSocket(): UseWebSocketReturn {
           }
           retryCountRef.current = 0;
           connect();
-        } else if (rs === WebSocket.OPEN) {
-          // Socket still open — send immediate ping to verify link and refresh activity
+        } else if (rs === WebSocket.OPEN && idleTime > 2000) {
+          // Socket still open after returning from background — immediately request fresh full snapshot
           try {
-            wsRef.current.send(JSON.stringify({ type: 'ping' }));
+            wsRef.current.send(JSON.stringify({ type: 'request_snapshot' }));
           } catch {
             try { wsRef.current.close(); } catch { /* ignore */ }
           }
@@ -325,11 +326,13 @@ export function useWebSocket(): UseWebSocketReturn {
 
     document.addEventListener('visibilitychange', handleWakeOrOnline);
     window.addEventListener('pageshow', handleWakeOrOnline);
+    window.addEventListener('focus', handleWakeOrOnline);
     window.addEventListener('online', handleWakeOrOnline);
 
     return () => {
       document.removeEventListener('visibilitychange', handleWakeOrOnline);
       window.removeEventListener('pageshow', handleWakeOrOnline);
+      window.removeEventListener('focus', handleWakeOrOnline);
       window.removeEventListener('online', handleWakeOrOnline);
     };
   }, [connect]);
@@ -349,12 +352,14 @@ export function useWebSocket(): UseWebSocketReturn {
   }, [connect, clearTimers]);
 
   const refresh = useCallback(async () => {
-    // 1. Send WebSocket ping if alive, or force reconnect
+    // Request fresh full snapshot over WebSocket (instant), or force reconnect
     if (wsRef.current?.readyState === WebSocket.OPEN) {
       try {
-        wsRef.current.send(JSON.stringify({ type: 'ping' }));
-      } catch { /* ignore */ }
+        wsRef.current.send(JSON.stringify({ type: 'request_snapshot' }));
+        return;
+      } catch { /* fallback below */ }
     } else {
+      retryCountRef.current = 0;
       connect();
     }
 

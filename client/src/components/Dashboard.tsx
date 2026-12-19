@@ -15,7 +15,6 @@ import { OutdoorWeatherModal } from './OutdoorWeatherModal';
 import { ElectricityPriceModal } from './ElectricityPriceModal';
 import { VilpEstimateModal } from './VilpEstimateModal';
 import { NotificationsModal } from './NotificationsModal';
-import { PullToRefresh } from './PullToRefresh';
 import { ErrorBoundary } from './ErrorBoundary';
 import { ExperimentalRadioPage } from './ExperimentalRadioPage';
 
@@ -129,7 +128,6 @@ export function Dashboard({
   heishamonOnline,
   wsConnected,
   lastUpdate,
-  refresh,
   isLocal,
   authenticated,
   username,
@@ -248,8 +246,7 @@ export function Dashboard({
         }
       />
 
-      <PullToRefresh onRefresh={refresh || (() => window.location.reload())}>
-        <main className="dashboard-main" style={{ flex: 1, paddingBottom: 60, minWidth: 0, width: '100%', maxWidth: '100%', boxSizing: 'border-box' }}>
+      <main className="dashboard-main" style={{ flex: 1, paddingBottom: 60, minWidth: 0, width: '100%', maxWidth: '100%', boxSizing: 'border-box' }}>
           {/* Unified Top Navigation Bar */}
           <nav className="dashboard-nav" aria-label="Päävalikko">
             {NAV_ITEMS.map((item) => {
@@ -373,8 +370,7 @@ export function Dashboard({
               <ExperimentalRadioPage />
             </ErrorBoundary>
           )}
-        </main>
-      </PullToRefresh>
+      </main>
 
       {/* Modals */}
       <VariableTrendModal target={trendTarget} onClose={() => setTrendTarget(null)} />

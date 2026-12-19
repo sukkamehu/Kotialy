@@ -32,19 +32,22 @@ export function useTuya() {
   useEffect(() => {
     fetchStatus();
 
-    // Periodic background refresh every 15s
-    const interval = setInterval(fetchStatus, 15000);
+    // Light 30s fallback HTTP sync (live updates arrive instantly via WebSocket)
+    const interval = setInterval(fetchStatus, 30000);
 
-    // WebSocket event listener
-    const handleWsMessage = (event: MessageEvent) => {
+    // Real-time WebSocket event listener
+    const handleWsEvent = (event: Event) => {
       try {
-        const msg = JSON.parse(event.data);
+        const msg = (event as CustomEvent)?.detail;
+        if (!msg) return;
         if (msg.type === 'snapshot' && msg.tuya) {
           if (msg.tuya.devices) setDevices(stableSortTuyaDevices(msg.tuya.devices));
           if (msg.tuya.sauna) setSauna(msg.tuya.sauna);
+          setLoading(false);
         } else if (msg.type === 'tuya_devices') {
           if (msg.devices) setDevices(stableSortTuyaDevices(msg.devices));
           if (msg.sauna) setSauna(msg.sauna);
+          setLoading(false);
         } else if (msg.type === 'sauna_status') {
           if (msg.sauna) setSauna(msg.sauna);
         }
@@ -53,12 +56,11 @@ export function useTuya() {
       }
     };
 
-    // Attach to global WebSocket if exists or listen
-    window.addEventListener('message', handleWsMessage);
+    window.addEventListener('kotialy:ws', handleWsEvent);
 
     return () => {
       clearInterval(interval);
-      window.removeEventListener('message', handleWsMessage);
+      window.removeEventListener('kotialy:ws', handleWsEvent);
     };
   }, [fetchStatus]);
 

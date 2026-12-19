@@ -148,6 +148,10 @@ wss.on('connection', (ws, req) => {
         }
       } else if (msg.type === 'ping') {
         ws.send(JSON.stringify({ type: 'pong', ts: Date.now() }));
+      } else if (msg.type === 'request_snapshot') {
+        if (ws.isAuth) {
+          sendSnapshot();
+        }
       }
     } catch {
       // ignore

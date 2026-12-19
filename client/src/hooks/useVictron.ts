@@ -58,8 +58,27 @@ export function useVictron() {
 
   useEffect(() => {
     refresh();
-    const interval = setInterval(() => refresh(false), 5000);
-    return () => clearInterval(interval);
+
+    // Real-time WebSocket updates (instant, zero polling lag)
+    const handleWsEvent = (event: Event) => {
+      const msg = (event as CustomEvent)?.detail;
+      if (!msg) return;
+      if ((msg.type === 'victron_update' || msg.type === 'snapshot') && msg.victron) {
+        cachedStatus = msg.victron;
+        lastFetchAt = Date.now();
+        setStatus(msg.victron);
+        setLoading(false);
+        setError(null);
+      }
+    };
+    window.addEventListener('kotialy:ws', handleWsEvent);
+
+    // Light 30s fallback HTTP sync in case WebSocket is unavailable
+    const interval = setInterval(() => refresh(false), 30000);
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener('kotialy:ws', handleWsEvent);
+    };
   }, [refresh]);
 
   const updateSettings = useCallback(async (payload: {

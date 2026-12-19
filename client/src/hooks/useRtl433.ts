@@ -36,9 +36,10 @@ export function useRtl433() {
     // Polling interval every 10s as fallback
     const interval = setInterval(fetchDevices, 10000);
 
-    const handleWsMessage = (event: MessageEvent) => {
+    const handleWsEvent = (event: Event) => {
       try {
-        const msg = JSON.parse(event.data);
+        const msg = (event as CustomEvent)?.detail;
+        if (!msg) return;
         if (msg.type === 'snapshot' && msg.rtl433) {
           if (Array.isArray(msg.rtl433.devices)) setDevices(stableSortRtlDevices(msg.rtl433.devices));
           setStatus((prev) => ({
@@ -80,11 +81,11 @@ export function useRtl433() {
       }
     };
 
-    window.addEventListener('message', handleWsMessage);
+    window.addEventListener('kotialy:ws', handleWsEvent);
 
     return () => {
       clearInterval(interval);
-      window.removeEventListener('message', handleWsMessage);
+      window.removeEventListener('kotialy:ws', handleWsEvent);
     };
   }, [fetchDevices]);
 
