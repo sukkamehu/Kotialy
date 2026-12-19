@@ -1013,8 +1013,8 @@ function getApcSettings() {
     smart_sterilization_enabled: true,
     sterilization_min_days: 7,
     sterilization_max_days: 14,
-    sterilization_target_c: 65,
-    sterilization_hold_min: 10,
+    sterilization_target_c: 60,
+    sterilization_hold_min: 15,
     tuya_plug_mode: 'auto', // 'auto' | 'constant_on' | 'constant_off'
     tuya_plug_max_price_cents: 12.0,
     tuya_plug_device_id: 'bf48a78786f87488b4otcg',
