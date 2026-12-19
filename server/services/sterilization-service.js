@@ -115,10 +115,12 @@ class SterilizationService {
     }
 
     if (this.phase === 'HOLDING' && this.holdStartedAt) {
-      const holdTargetMs = (settings.hold_duration_minutes || 10) * 60 * 1000;
+      const holdTargetMs = (settings.hold_duration_minutes || 15) * 60 * 1000;
       const elapsedHold = now - this.holdStartedAt;
       holdRemainingSeconds = Math.max(0, Math.ceil((holdTargetMs - elapsedHold) / 1000));
     }
+
+    const nextPlannedWindow = this.computeNextPlannedWindow(settings, now);
 
     const currentDhwTempRow = db.getState('main/DHW_Temp');
     const currentDhwTemp = currentDhwTempRow && !isNaN(parseFloat(currentDhwTempRow.value)) ? parseFloat(currentDhwTempRow.value) : null;
@@ -143,7 +145,38 @@ class SterilizationService {
       currentDhwTemp,
       targetTemp: settings.target_temp_c,
       isManual: this.isManual,
+      nextPlannedWindow,
       settings,
+    };
+  }
+
+  /**
+   * Price modifier adding Herrfors night/day transfer tariff (EUR/MWh) so cheapest window
+   * prefers real lowest total cost (night transfer 3.12 snt/kWh 22–07 vs day 5.20 snt/kWh).
+   */
+  getTransferPriceModifier() {
+    return (priceEurMwh, ts) => {
+      const hour = new Date(ts).getHours();
+      const isNight = hour >= 22 || hour < 7;
+      return priceEurMwh + (isNight ? 31.2 : 52.0);
+    };
+  }
+
+  computeNextPlannedWindow(settings, now = Date.now()) {
+    if (!settings.enabled) return null;
+    const daysUntilMin = Math.max(0, parseFloat((settings.min_interval_days - settings.days_since_last).toFixed(1)));
+    const daysUntilMax = Math.max(0, parseFloat((settings.max_interval_days - settings.days_since_last).toFixed(1)));
+    const cheapest = nordpoolClient.findCheapestWindow(2, now, now + 24 * 3600 * 1000, this.getTransferPriceModifier());
+    return {
+      daysUntilMin,
+      daysUntilMax,
+      cheapestNext24h: cheapest
+        ? {
+            start: cheapest.start,
+            end: cheapest.end,
+            avgTotalCents: parseFloat((cheapest.avgPrice / 10).toFixed(2)),
+          }
+        : null,
     };
   }
 
@@ -337,9 +370,9 @@ class SterilizationService {
         }
       }
 
-      // Transition from HOLDING to COMPLETED (once 10 minutes pass)
+      // Transition from HOLDING to COMPLETED (once hold_duration_minutes pass)
       if (this.phase === 'HOLDING') {
-        const holdTargetMs = (settings.hold_duration_minutes || 10) * 60 * 1000;
+        const holdTargetMs = (settings.hold_duration_minutes || 15) * 60 * 1000;
         if (now - this.holdStartedAt >= holdTargetMs) {
           console.log(`[STERILIZATION] ✨ Legionelladesinfiointi suoritettu onnistuneesti! (Lämpö ${currentTemp}°C, Pito ${settings.hold_duration_minutes} min)`);
           this.phase = 'COMPLETED';
@@ -385,8 +418,11 @@ class SterilizationService {
     const daysSinceLast = settings.days_since_last;
     const currentPriceObj = nordpoolClient.getCurrentPrice();
     const currentPriceCents = currentPriceObj && typeof currentPriceObj.price === 'number' ? currentPriceObj.price / 10 : null;
+    const transferModifier = this.getTransferPriceModifier();
+    const cheapest2h = nordpoolClient.findCheapestWindow(2, now, now + 24 * 3600 * 1000, transferModifier);
+    const isCurrentlyInCheapest = Boolean(cheapest2h && cheapest2h.start <= now && cheapest2h.end > now);
 
-    // Condition A: Negative electricity price AND at least min_interval_days (e.g. 7 days) since last run
+    // Condition A: Free / negative spot price AND at least min_interval_days (default 7d) since last run
     if (currentPriceCents !== null && currentPriceCents <= 0.0 && daysSinceLast >= settings.min_interval_days) {
       console.log(`[STERILIZATION] 💡 Älykäs sterilointi aktivoitu: Negatiivinen hinta (${currentPriceCents.toFixed(2)} snt/kWh) ja edellisestä ajosta ${daysSinceLast} pv.`);
       await this.startSterilization(
@@ -396,16 +432,28 @@ class SterilizationService {
       return;
     }
 
-    // Condition B: Fallback maximum interval reached (e.g. 14 days without negative prices)
-    if (daysSinceLast >= settings.max_interval_days) {
-      // Find cheapest 2h window in next 24h
-      const cheapest = nordpoolClient.findCheapestWindow(2, now, now + 24 * 3600 * 1000);
-      const isCurrentlyInCheapest = cheapest && cheapest.start <= now && cheapest.end > now;
+    // Condition B: Cheap night/window opportunistic trigger (after midpoint ~10–11d, spot <= 4.0 snt/kWh, inside cheapest 2h total-cost window)
+    const opportunisticDays = settings.min_interval_days + (settings.max_interval_days - settings.min_interval_days) * 0.5;
+    if (
+      daysSinceLast >= opportunisticDays &&
+      currentPriceCents !== null &&
+      currentPriceCents <= 4.0 &&
+      isCurrentlyInCheapest
+    ) {
+      console.log(`[STERILIZATION] 🌙 Älykäs sterilointi aktivoitu: Edullinen yöikkuna (spot ${currentPriceCents.toFixed(2)} snt/kWh) ja edellisestä ajosta ${daysSinceLast} pv.`);
+      await this.startSterilization(
+        `Edullinen pörssisähkö (${currentPriceCents.toFixed(2)} snt/kWh) · Edellisestä desinfioinnista ${Math.floor(daysSinceLast)} pv`,
+        false
+      );
+      return;
+    }
 
+    // Condition C: Guaranteed maximum interval reached (default 14d) -> run in cheapest 2h total-cost window (night transfer aware)
+    if (daysSinceLast >= settings.max_interval_days) {
       if (isCurrentlyInCheapest || currentPriceCents === null) {
-        console.log(`[STERILIZATION] ⏱️ Älykäs sterilointi aktivoitu: Maksimiaikaraja saavutettu (${daysSinceLast} pv) · Halvin ikkuna.`);
+        console.log(`[STERILIZATION] ⏱️ Älykäs sterilointi aktivoitu: Maksimiaikaraja saavutettu (${daysSinceLast} pv) · Halvin kokonaishintaikkuna.`);
         await this.startSterilization(
-          `Säännöllinen desinfiointi (${Math.floor(daysSinceLast)} pv aikaraja) · Päivän edullisin tunti`,
+          `Säännöllinen desinfiointi (${Math.floor(daysSinceLast)} pv aikaraja) · Vuorokauden edullisin 2h ikkuna`,
           false
         );
       }

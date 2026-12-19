@@ -24,6 +24,15 @@ export interface SterilizationStatus {
   currentDhwTemp: number | null;
   targetTemp: number;
   isManual: boolean;
+  nextPlannedWindow?: {
+    daysUntilMin: number;
+    daysUntilMax: number;
+    cheapestNext24h: {
+      start: number;
+      end: number;
+      avgTotalCents: number;
+    } | null;
+  } | null;
   settings: SterilizationSettings;
 }
 

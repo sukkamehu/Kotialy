@@ -709,8 +709,25 @@ export function DHWCard({ state, onOpenTrend, readOnly = false }: DHWCardProps) 
             </span>
           </div>
 
-          <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginBottom: 12, lineHeight: 1.4 }}>
-            Kuumennus 65 °C asti (10 min pito). Säännöllinen viikkopuhdistus lauantaisin aamuyöllä (Panasonic) sekä älykäs pörssisähköoptimointi negatiivisilla hinnoilla (≥7 pv välein).
+          <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginBottom: 12, lineHeight: 1.45 }}>
+            Kotiäly hoitaa legionelladesinfioinnin automaattisesti ({sterStatus?.targetTemp ?? 60} °C · {sterStatus?.settings?.hold_duration_minutes ?? 15} min pito): kompressori esilämmittää 53 °C:een ja vastus viimeistelee. Ajo käynnistyy halvimpaan yösiirtoikkunaan ({sterStatus?.settings?.min_interval_days ?? 7}–{sterStatus?.settings?.max_interval_days ?? 14} pv välein).
+            {sterStatus?.nextPlannedWindow && (
+              <div style={{ marginTop: 4, color: 'var(--text-muted)' }}>
+                {sterStatus.nextPlannedWindow.daysUntilMax <= 0
+                  ? '⏱️ Seuraava ajo: tänään vuorokauden halvimmassa 2h ikkunassa'
+                  : `📅 Seuraava automaattiajo viimeistään ${Math.ceil(sterStatus.nextPlannedWindow.daysUntilMax)} pv päästä (edullisella yöhinnalla jo aiemmin)`}
+                {sterStatus.nextPlannedWindow.cheapestNext24h && (
+                  <>
+                    {' · '}Seuraava halvin 2h:{' '}
+                    <strong>
+                      {new Date(sterStatus.nextPlannedWindow.cheapestNext24h.start).toLocaleTimeString('fi-FI', { hour: '2-digit', minute: '2-digit' })}–
+                      {new Date(sterStatus.nextPlannedWindow.cheapestNext24h.end).toLocaleTimeString('fi-FI', { hour: '2-digit', minute: '2-digit' })}
+                    </strong>{' '}
+                    ({sterStatus.nextPlannedWindow.cheapestNext24h.avgTotalCents.toFixed(1)} snt sis. siirto)
+                  </>
+                )}
+              </div>
+            )}
           </div>
 
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -738,7 +755,7 @@ export function DHWCard({ state, onOpenTrend, readOnly = false }: DHWCardProps) 
                 boxShadow: isKotiSterilization ? undefined : '0 2px 8px rgba(236,72,153,0.3)',
               }}
             >
-              {sterPending ? '…' : isKotiSterilization ? '⏹ Keskeytä sterilointi' : '⚡ Aja sterilointi nyt (65°C)'}
+              {sterPending ? '…' : isKotiSterilization ? '⏹ Keskeytä sterilointi' : `⚡ Aja sterilointi nyt (${sterStatus?.targetTemp ?? 60}°C)`}
             </button>
 
             <button
