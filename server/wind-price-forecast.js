@@ -728,6 +728,10 @@ class WindPriceForecastService {
     }
   }
 
+  getCachedHourly() {
+    return this.cache?.hourly || [];
+  }
+
   async getForecast() {
     if (!this.cache || Date.now() - this.lastFetchedAt > 3 * 60 * 60 * 1000) {
       try {

@@ -14,6 +14,7 @@
 
 const db = require('./db');
 const nordpoolClient = require('./nordpool-client');
+const windPriceForecast = require('./wind-price-forecast');
 const weatherClient = require('./weather-client');
 const victronClient = require('./victron-client');
 const victronVrmClient = require('./victron-vrm-client');
@@ -341,6 +342,25 @@ function computePlan() {
   const tomorrowMidnight = new Date();
   tomorrowMidnight.setHours(24, 0, 0, 0);
   const hasTomorrowPrices = sortedHours.some((ts) => ts >= tomorrowMidnight.getTime() + 6 * 3600000);
+
+  // Extend horizon up to 48h using our self-learning 5-region FI wind-price forecast for hours not yet published by Nord Pool
+  const windForecastByHour = new Map();
+  let windForecastHours = 0;
+  if (sortedHours.length > 0) {
+    const lastOfficialHr = sortedHours[sortedHours.length - 1];
+    const cachedWind = windPriceForecast.getCachedHourly();
+    for (const wf of cachedWind) {
+      const hKey = Math.floor(wf.time / 3600000) * 3600000;
+      if (hKey > lastOfficialHr && hKey < horizonEnd && !hourBuckets.has(hKey) && typeof wf.forecastCents === 'number') {
+        windForecastByHour.set(hKey, wf);
+        sortedHours.push(hKey);
+        windForecastHours++;
+      }
+    }
+    if (windForecastHours > 0) {
+      sortedHours.sort((a, b) => a - b);
+    }
+  }
   const autoBalance = getAutoBalanceStatus(cfg, victronStatus, now);
   const emergencyLock = getEmergencyLock();
 
@@ -392,17 +412,26 @@ function computePlan() {
     return emptyPlan;
   }
 
-  // Build hourly slot inputs
+  // Build hourly slot inputs (official Nord Pool + wind-forecast lookahead beyond published hours)
   const slotsInput = sortedHours.map((hTs, idx) => {
     const quarters = hourBuckets.get(hTs);
-    // For current hour (idx 0), average remaining quarters so we react to current 15-min price
-    const relevantQuarters =
-      idx === 0
-        ? quarters.filter((q) => q.end_time > now)
-        : quarters;
-    const usedQuarters = relevantQuarters.length > 0 ? relevantQuarters : quarters;
-    const avgEurMwh = usedQuarters.reduce((acc, q) => acc + q.price, 0) / usedQuarters.length;
-    const spotVat0Cents = avgEurMwh / 10; // EUR/MWh -> snt/kWh (VAT 0%)
+    const windFc = !quarters ? windForecastByHour.get(hTs) : null;
+    const isForecast = Boolean(windFc);
+    let spotVat0Cents;
+
+    if (quarters) {
+      // For current hour (idx 0), average remaining quarters so we react to current 15-min price
+      const relevantQuarters =
+        idx === 0
+          ? quarters.filter((q) => q.end_time > now)
+          : quarters;
+      const usedQuarters = relevantQuarters.length > 0 ? relevantQuarters : quarters;
+      const avgEurMwh = usedQuarters.reduce((acc, q) => acc + q.price, 0) / usedQuarters.length;
+      spotVat0Cents = avgEurMwh / 10; // EUR/MWh -> snt/kWh (VAT 0%)
+    } else {
+      // Wind forecast outputs VAT-inclusive (25.5%) snt/kWh -> convert back to VAT 0% for tariff calculation
+      spotVat0Cents = windFc.forecastCents / 1.255;
+    }
 
     const tariff = computeTariffPrices(spotVat0Cents, hTs, costSettings, cfg);
 
@@ -446,6 +475,7 @@ function computePlan() {
       startTime: hTs,
       endTime: hTs + 3600000,
       isCurrent: idx === 0,
+      isForecast,
       ...tariff,
       outdoorTempC,
       weatherSymbol: weather?.symbol || null,
@@ -761,6 +791,7 @@ function computePlan() {
       endTime: slot.endTime,
       hour: slot.hour,
       isCurrent: slot.isCurrent,
+      isForecast: Boolean(slot.isForecast),
       isNight: slot.isNight,
       spotVat0Cents: slot.spotVat0Cents,
       spotWithVatCents: slot.spotWithVatCents,
@@ -779,7 +810,7 @@ function computePlan() {
       feedInKwh: round(move.feedInKwh, 2),
       socStart: round(socStart, 1),
       socEnd: round(socEnd, 1),
-      reason,
+      reason: slot.isForecast ? `🔮 Tuuliennuste: ${reason}` : reason,
     });
 
     curIdx = move.nextIdx;
@@ -956,6 +987,7 @@ function computePlan() {
     emergencyLock,
     horizonHours: T,
     hasTomorrowPrices,
+    windForecastHours,
     loadForecastSource: vrmBlendedHours >= 6 ? 'vrm_blended' : 'weather_vilp',
     currentQuarterSpotVat0Cents: currentQuarter ? round(currentQuarter.price / 10, 2) : firstSlot.spotVat0Cents,
     currentDirective,

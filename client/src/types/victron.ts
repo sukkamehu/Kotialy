@@ -168,6 +168,7 @@ export interface VictronOptimizerSlot {
   endTime: number;
   hour: number;
   isCurrent: boolean;
+  isForecast?: boolean;
   isNight: boolean;
   spotVat0Cents: number;
   spotWithVatCents: number;
@@ -212,6 +213,7 @@ export interface VictronOptimizerPlan {
   };
   horizonHours: number;
   hasTomorrowPrices: boolean;
+  windForecastHours?: number;
   loadForecastSource?: 'vrm_blended' | 'weather_vilp' | string;
   currentQuarterSpotVat0Cents: number | null;
   currentDirective: {

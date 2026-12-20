@@ -319,7 +319,11 @@ export const VictronEssOptimizerPanel: React.FC<VictronEssOptimizerPanelProps> =
                   : { background: 'rgba(250,204,21,0.12)', color: '#facc15', border: '1px solid rgba(250,204,21,0.3)' }
               }
             >
-              {plan?.hasTomorrowPrices ? '✓ Huomisen hinnat mukana' : '⏳ Huomisen hinnat ~14:00'}
+              {plan?.hasTomorrowPrices
+                ? `✓ Huomisen hinnat mukana${(plan?.windForecastHours ?? 0) > 0 ? ` + 🔮 ${plan.windForecastHours} h tuuliennuste` : ''}`
+                : (plan?.windForecastHours ?? 0) > 0
+                  ? `🔮 Tuuliennuste (+${plan?.windForecastHours} h)`
+                  : '⏳ Huomisen hinnat ~14:00'}
             </span>
 
             {plan?.autoBalance?.enabled && (
