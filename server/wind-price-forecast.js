@@ -32,37 +32,95 @@ function windPowerCurve(v) {
   return Math.pow((v - 3.0) / (11.5 - 3.0), 2.2);
 }
 
+function getEasterSunday(year) {
+  // Anonymous Gregorian algorithm
+  const a = year % 19;
+  const b = Math.floor(year / 100);
+  const c = year % 100;
+  const d = Math.floor(b / 4);
+  const e = b % 4;
+  const f = Math.floor((b + 8) / 25);
+  const g = Math.floor((b - f + 1) / 3);
+  const h = (19 * a + b - d - g + 15) % 30;
+  const i = Math.floor(c / 4);
+  const k = c % 4;
+  const l = (32 + 2 * e + 2 * i - h - k) % 7;
+  const m = Math.floor((a + 11 * h + 22 * l) / 451);
+  const month = Math.floor((h + l - 7 * m + 114) / 31); // 3=Mar, 4=Apr
+  const day = ((h + l - 7 * m + 114) % 31) + 1;
+  return new Date(Date.UTC(year, month - 1, day));
+}
+
+function isFinnishHoliday(dateStr) {
+  // dateStr: 'YYYY-MM-DD' in Europe/Helsinki
+  if (!dateStr || dateStr.length < 10) return false;
+  const year = parseInt(dateStr.slice(0, 4), 10);
+  const mmdd = dateStr.slice(5, 10);
+
+  // Fixed Finnish public holidays + Christmas Eve (industrial demand drops like a holiday)
+  const fixed = new Set([
+    '01-01', // Uudenvuodenpäivä
+    '01-06', // Loppiainen
+    '05-01', // Vappu
+    '12-06', // Itsenäisyyspäivä
+    '12-24', // Jouluaatto
+    '12-25', // Joulupäivä
+    '12-26', // Tapaninpäivä
+  ]);
+  if (fixed.has(mmdd)) return true;
+
+  // Movable holidays relative to Easter Sunday
+  const easter = getEasterSunday(year);
+  const fmtOffset = (days) => new Date(easter.getTime() + days * 86400000).toISOString().slice(5, 10);
+  if (mmdd === fmtOffset(-2) || mmdd === fmtOffset(0) || mmdd === fmtOffset(1) || mmdd === fmtOffset(39)) {
+    return true; // Pitkäperjantai, Pääsiäispäivä, 2. pääsiäispäivä, Helatorstai
+  }
+
+  // Midsummer Eve (Friday between June 19–25) & Midsummer Day (Saturday between June 20–26)
+  if (mmdd >= '06-19' && mmdd <= '06-26') {
+    const dt = new Date(dateStr + 'T12:00:00Z');
+    const dow = dt.getUTCDay();
+    if (dow === 5 || dow === 6) return true;
+  }
+  return false;
+}
+
 function getHelsinkiTimeInfo(tsMs) {
+  const dt = new Date(tsMs);
   const parts = new Intl.DateTimeFormat('en-GB', {
     timeZone: 'Europe/Helsinki',
     hour: 'numeric',
     weekday: 'short',
     hour12: false,
-  }).formatToParts(new Date(tsMs));
+  }).formatToParts(dt);
   const hour = parseInt(parts.find((p) => p.type === 'hour')?.value || '12', 10);
   const wd = parts.find((p) => p.type === 'weekday')?.value || 'Mon';
-  return { hour, isWeekend: wd === 'Sat' || wd === 'Sun' };
+  const dateStr = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Helsinki' }).format(dt);
+  const isHoliday = isFinnishHoliday(dateStr);
+  return { hour, isWeekendOrHoliday: wd === 'Sat' || wd === 'Sun' || isHoliday, isHoliday };
 }
 
-function buildFeatures(windFactor, tempC, tsMs) {
+function buildFeatures(windFactor, tempC, tsMs, solarWm2 = 0) {
   const wf = Math.max(0, Math.min(1, windFactor));
   const cold = Math.max(0, 12 - (typeof tempC === 'number' ? tempC : 2));
-  const { hour, isWeekend } = getHelsinkiTimeInfo(tsMs);
+  const solar = Math.max(0, Math.min(1, (typeof solarWm2 === 'number' ? solarWm2 : 0) / 800));
+  const { hour, isWeekendOrHoliday } = getHelsinkiTimeInfo(tsMs);
 
   const isMorning = hour >= 7 && hour <= 10 ? 1 : 0;
   const isEvening = hour >= 16 && hour <= 20 ? 1 : 0;
   const isNight = hour >= 22 || hour < 6 ? 1 : 0;
-  const wknd = isWeekend ? 1 : 0;
+  const offDay = isWeekendOrHoliday ? 1 : 0;
 
   return [
     1,
     wf,
     cold,
     cold * (1 - wf),
+    solar,
     isMorning,
     isEvening,
     isNight,
-    wknd,
+    offDay,
   ];
 }
 
@@ -135,10 +193,11 @@ function pearson(xs, ys) {
   return den > 0 ? +(num / den).toFixed(3) : null;
 }
 
-function estimateFallbackCents(windFactor, tempC, tsMs) {
+function estimateFallbackCents(windFactor, tempC, tsMs, solarWm2 = 0) {
   const wf = Math.max(0, Math.min(1, windFactor));
   const cold = Math.max(0, 12 - (typeof tempC === 'number' ? tempC : 2));
-  const { hour, isWeekend } = getHelsinkiTimeInfo(tsMs);
+  const solar = Math.max(0, Math.min(1, (typeof solarWm2 === 'number' ? solarWm2 : 0) / 800));
+  const { hour, isWeekendOrHoliday } = getHelsinkiTimeInfo(tsMs);
 
   let hourMult = 1.0;
   if (hour >= 22 || hour < 6) hourMult = 0.62;
@@ -147,9 +206,9 @@ function estimateFallbackCents(windFactor, tempC, tsMs) {
   else if (hour >= 11 && hour <= 15) hourMult = 1.04;
   else if (hour >= 16 && hour <= 20) hourMult = 1.44;
   else hourMult = 0.92;
-  if (isWeekend) hourMult *= 0.82;
+  if (isWeekendOrHoliday) hourMult *= 0.82;
 
-  const base = 10.2 * (1 - 0.89 * wf) + 0.36 * cold * (1 - 0.58 * wf);
+  const base = (10.2 * (1 - 0.89 * wf) + 0.36 * cold * (1 - 0.58 * wf)) * (1 - 0.32 * solar);
   return Math.max(0.2, base * hourMult * VAT_MULT);
 }
 
@@ -190,7 +249,7 @@ class WindPriceForecastService {
       if (saved?.value) {
         try {
           const parsed = JSON.parse(saved.value);
-          if (Array.isArray(parsed.weights) && parsed.weights.length === 8) {
+          if (Array.isArray(parsed.weights) && parsed.weights.length === 9) {
             this.model = parsed;
           }
         } catch {}
@@ -277,7 +336,7 @@ class WindPriceForecastService {
       const lons = points.map((p) => p.lon).join(',');
       const url =
         `https://archive-api.open-meteo.com/v1/archive?latitude=${lats}&longitude=${lons}` +
-        `&start_date=${startStr}&end_date=${endStr}&hourly=wind_speed_100m,temperature_2m&wind_speed_unit=ms&timezone=UTC`;
+        `&start_date=${startStr}&end_date=${endStr}&hourly=wind_speed_100m,temperature_2m,shortwave_radiation&wind_speed_unit=ms&timezone=UTC`;
 
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), 20000);
@@ -290,6 +349,7 @@ class WindPriceForecastService {
       const times = payload[0]?.hourly?.time || [];
       const regionWinds = WIND_REGIONS.map((_, idx) => payload[idx]?.hourly?.wind_speed_100m || []);
       const southTemps = payload[5]?.hourly?.temperature_2m || [];
+      const southSolar = payload[5]?.hourly?.shortwave_radiation || [];
 
       const samples = [];
       for (let i = 0; i < times.length; i++) {
@@ -311,10 +371,11 @@ class WindPriceForecastService {
         if (weightSum <= 0) continue;
         const wf = weightedPower / weightSum;
         const tempC = typeof southTemps[i] === 'number' ? southTemps[i] : 0;
+        const solarWm2 = typeof southSolar[i] === 'number' ? southSolar[i] : 0;
 
         samples.push({
           tsMs,
-          x: buildFeatures(wf, tempC, tsMs),
+          x: buildFeatures(wf, tempC, tsMs, solarWm2),
           y: clippedActual,
           rawY: actual,
         });
@@ -380,12 +441,12 @@ class WindPriceForecastService {
     }
   }
 
-  predictHourCents(windFactor, tempC, tsMs) {
-    if (this.model?.weights?.length === 8) {
-      const pred = dot(this.model.weights, buildFeatures(windFactor, tempC, tsMs));
+  predictHourCents(windFactor, tempC, tsMs, solarWm2 = 0) {
+    if (this.model?.weights?.length === 9) {
+      const pred = dot(this.model.weights, buildFeatures(windFactor, tempC, tsMs, solarWm2));
       return Math.max(0.2, pred);
     }
-    return estimateFallbackCents(windFactor, tempC, tsMs);
+    return estimateFallbackCents(windFactor, tempC, tsMs, solarWm2);
   }
 
   /**
@@ -514,7 +575,7 @@ class WindPriceForecastService {
       const lons = points.map((p) => p.lon).join(',');
       const url =
         `https://api.open-meteo.com/v1/forecast?latitude=${lats}&longitude=${lons}` +
-        `&hourly=wind_speed_100m,temperature_2m&wind_speed_unit=ms&timezone=UTC&past_days=2&forecast_days=5`;
+        `&hourly=wind_speed_100m,temperature_2m,shortwave_radiation&wind_speed_unit=ms&timezone=UTC&past_days=2&forecast_days=5`;
 
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), 15000);
@@ -532,6 +593,7 @@ class WindPriceForecastService {
 
       const regionWinds = WIND_REGIONS.map((_, idx) => payload[idx]?.hourly?.wind_speed_100m || []);
       const southTemps = payload[5]?.hourly?.temperature_2m || [];
+      const southSolar = payload[5]?.hourly?.shortwave_radiation || [];
 
       const firstMs = Date.parse(times[0] + 'Z');
       const lastMs = Date.parse(times[times.length - 1] + 'Z') + 3600000;
@@ -581,7 +643,8 @@ class WindPriceForecastService {
         const windMs = weightedWind / weightSum;
         const windFactor = weightedPower / weightSum;
         const tempC = typeof southTemps[i] === 'number' ? southTemps[i] : 0;
-        const predCents = this.predictHourCents(windFactor, tempC, tsMs);
+        const solarWm2 = typeof southSolar[i] === 'number' ? southSolar[i] : 0;
+        const predCents = this.predictHourCents(windFactor, tempC, tsMs, solarWm2);
         const actualCents = actualAvgByHour.has(tsMs) ? actualAvgByHour.get(tsMs) : null;
 
         if (actualCents !== null && actualCents > 0) {
