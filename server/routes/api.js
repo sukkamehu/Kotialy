@@ -404,6 +404,119 @@ router.get('/electricity/wind-forecast', async (req, res) => {
   }
 });
 
+/**
+ * GET /api/savings/summary
+ * Unified Kotiäly savings overview: VILP heating + DHW tank + Victron battery arbitrage
+ * using actual realized electricity prices (spot + transfer + electricity tax 2.83 snt/kWh).
+ */
+router.get('/savings/summary', (req, res) => {
+  try {
+    const { db: rawDb } = require('../db');
+    const ELECTRICITY_TAX_CENTS = 2.8275; // Finnish electricity tax class I incl. VAT 25.5%
+
+    const computePeriod = (daysBack) => {
+      const dateFilter = daysBack
+        ? `date >= date('now', 'localtime', '-${daysBack} days')`
+        : '1=1';
+
+      const dc = rawDb
+        .prepare(
+          `SELECT
+            COUNT(*) as days,
+            MIN(date) as from_date,
+            MAX(date) as to_date,
+            COALESCE(SUM(heat_consumption_kwh), 0) as heat_in,
+            COALESCE(SUM(heat_production_kwh), 0) as heat_out,
+            COALESCE(SUM(dhw_consumption_kwh), 0) as dhw_in,
+            COALESCE(SUM(dhw_production_kwh), 0) as dhw_out,
+            COALESCE(SUM(total_consumption_kwh), 0) as tot_in,
+            COALESCE(SUM(spot_cost_eur), 0) as spot_eur,
+            COALESCE(SUM(transfer_cost_eur), 0) as transfer_eur,
+            COALESCE(SUM(total_cost_eur), 0) as tot_eur
+          FROM daily_costs
+          WHERE total_consumption_kwh > 0 AND ${dateFilter}`
+        )
+        .get();
+
+      const realizedNoTaxCents = dc.tot_in > 0 ? (dc.tot_eur / dc.tot_in) * 100 : 12.3;
+      const realizedInclTaxCents = realizedNoTaxCents + ELECTRICITY_TAX_CENTS;
+      const priceEurPerKwh = realizedInclTaxCents / 100;
+
+      const heatSavedKwh = Math.max(0, dc.heat_out - dc.heat_in);
+      const dhwSavedKwh = Math.max(0, dc.dhw_out - dc.dhw_in);
+      const heatSavedEur = heatSavedKwh * priceEurPerKwh;
+      const dhwSavedEur = dhwSavedKwh * priceEurPerKwh;
+
+      let bat = { days: 0, net_eur: 0, net_wear_eur: 0, dis_kwh: 0, cycles: 0 };
+      try {
+        bat =
+          rawDb
+            .prepare(
+              `SELECT
+                COUNT(*) as days,
+                COALESCE(SUM(net_profit_eur), 0) as net_eur,
+                COALESCE(SUM(net_profit_after_wear_eur), 0) as net_wear_eur,
+                COALESCE(SUM(self_consume_kwh), 0) as dis_kwh,
+                COALESCE(SUM(cycles), 0) as cycles
+              FROM victron_daily_profit
+              WHERE ${dateFilter}`
+            )
+            .get() || bat;
+      } catch {}
+
+      const totalSavedEur = heatSavedEur + dhwSavedEur + (bat.net_eur || 0);
+      const annualScale = dc.days >= 7 ? 365 / dc.days : 0;
+      const batActiveDays = Math.max(1, bat.days || 0);
+      const annualizedHeatEur = dc.days >= 7 ? heatSavedEur * annualScale : 0;
+      const annualizedDhwEur = dc.days >= 7 ? dhwSavedEur * annualScale : 0;
+      const annualizedBatEur = bat.days >= 3 ? (bat.net_eur / batActiveDays) * 365 : 0;
+
+      return {
+        days: dc.days,
+        fromDate: dc.from_date,
+        toDate: dc.to_date,
+        realizedPriceCentsKwh: +realizedInclTaxCents.toFixed(2),
+        realizedSpotTransferCentsKwh: +realizedNoTaxCents.toFixed(2),
+        heat: {
+          consumptionKwh: +dc.heat_in.toFixed(1),
+          productionKwh: +dc.heat_out.toFixed(1),
+          savedKwh: +heatSavedKwh.toFixed(1),
+          cop: dc.heat_in > 0 ? +(dc.heat_out / dc.heat_in).toFixed(2) : null,
+          savedEur: +heatSavedEur.toFixed(2),
+          annualizedEur: Math.round(annualizedHeatEur),
+        },
+        dhw: {
+          consumptionKwh: +dc.dhw_in.toFixed(1),
+          productionKwh: +dc.dhw_out.toFixed(1),
+          savedKwh: +dhwSavedKwh.toFixed(1),
+          cop: dc.dhw_in > 0 ? +(dc.dhw_out / dc.dhw_in).toFixed(2) : null,
+          savedEur: +dhwSavedEur.toFixed(2),
+          annualizedEur: Math.round(annualizedDhwEur),
+          netInvestmentEur: 1150,
+        },
+        battery: {
+          days: bat.days || 0,
+          dischargedKwh: +(bat.dis_kwh || 0).toFixed(1),
+          cycles: +(bat.cycles || 0).toFixed(2),
+          netProfitEur: +(bat.net_eur || 0).toFixed(2),
+          netAfterWearEur: +(bat.net_wear_eur || 0).toFixed(2),
+          annualizedEur: Math.round(annualizedBatEur),
+        },
+        totalSavedEur: +totalSavedEur.toFixed(2),
+        annualizedTotalEur: Math.round(annualizedHeatEur + annualizedDhwEur + annualizedBatEur),
+      };
+    };
+
+    res.json({
+      period30d: computePeriod(30),
+      periodAll: computePeriod(null),
+      updatedAt: Date.now(),
+    });
+  } catch (err) {
+    res.status(500).json({ error: 'Säästöraportin laskenta epäonnistui', details: err.message });
+  }
+});
+
 // ─── Weather Routes ──────────────────────────────────────────────────────────
 
 /**

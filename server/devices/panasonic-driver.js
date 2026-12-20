@@ -297,6 +297,35 @@ class PanasonicDriver {
       }
     }
 
+    // ── Victron ESS Battery Coordination ──────────────────────────────────────
+    // Synchronize VILP power draw with Victron battery discharge/charge schedule:
+    //  - During expensive battery discharge (SELF_CONSUME / FEED_IN): avoid DHW heating & cap compressor power
+    //    so MultiPlus-II (4 kW) covers ~100% of house load without importing expensive peak electricity.
+    //  - During cheap battery charging (CHARGE): allow DHW to pre-heat during the same cheap night window.
+    let essAction = null;
+    try {
+      const victronEssOptimizer = require('../victron-ess-optimizer');
+      essAction = victronEssOptimizer.getPlan?.()?.currentDirective?.action || null;
+    } catch {}
+
+    if (essAction === 'SELF_CONSUME' || essAction === 'FEED_IN') {
+      if (targetShift > 0) {
+        log(`ESS koordinaatio (${essAction}): estetään lämmityksen boost (+${targetShift}°C -> 0°C) akkupurun aikana`);
+        targetShift = 0;
+      }
+      if (dhwTemp != null && dhwTemp >= dhwMinTarget + 2 && targetDhw > dhwMinTarget) {
+        log(`ESS koordinaatio (${essAction}): siirretään LKV-lataus (${targetDhw}°C -> ${dhwMinTarget}°C, vesi ${dhwTemp}°C) pois huipputunnilta`);
+        targetDhw = dhwMinTarget;
+        forceDhw = 0;
+      }
+    } else if (essAction === 'CHARGE') {
+      const dhwBoostTarget = settings.dhw_boost_c != null ? Number(settings.dhw_boost_c) : 55;
+      if (dhwTemp != null && dhwTemp < dhwBoostTarget - 3 && targetDhw < dhwBoostTarget) {
+        log(`ESS koordinaatio (CHARGE): esilämmitetään LKV (${targetDhw}°C -> ${dhwBoostTarget}°C) edullisella lataustunnilla`);
+        targetDhw = dhwBoostTarget;
+      }
+    }
+
     // Safeguard: Clamp target shift to valid Panasonic range [-5, +5]
     targetShift = Math.max(-5, Math.min(5, Math.round(targetShift)));
 
@@ -321,6 +350,11 @@ class PanasonicDriver {
         targetQuietLevel = 1; // Pikkupakkanen (-5...0°C): Quiet 1
       } else {
         targetQuietLevel = 0; // Pakkanen (<-5°C): Quiet 0 (Pois / täysi teho)
+      }
+
+      // During expensive battery discharge, cap VILP peak power (Quiet >= 2 above -8°C) so battery covers house load
+      if ((essAction === 'SELF_CONSUME' || essAction === 'FEED_IN') && outdoorTemp > -8.0 && targetQuietLevel < 2) {
+        targetQuietLevel = 2;
       }
     }
 

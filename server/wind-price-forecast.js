@@ -14,11 +14,12 @@ const nordpoolClient = require('./nordpool-client');
 const db = require('./db');
 
 const WIND_REGIONS = [
-  { id: 'kalajoki',   name: 'Kalajoki (Pohjois-Pohjanmaa)', lat: 64.26, lon: 23.95, weight: 0.35 },
-  { id: 'narpio',     name: 'Närpiö (Pohjanmaa)',           lat: 62.47, lon: 21.34, weight: 0.25 },
-  { id: 'lestijarvi', name: 'Lestijärvi (Keski-Pohjanmaa)', lat: 63.53, lon: 24.66, weight: 0.15 },
-  { id: 'pori',       name: 'Pori (Satakunta)',             lat: 61.48, lon: 21.80, weight: 0.13 },
-  { id: 'simo',       name: 'Simo (Lappi)',                 lat: 65.66, lon: 25.06, weight: 0.12 },
+  { id: 'kalajoki',   name: 'Kalajoki (Pohjois-Pohjanmaa)', lat: 64.26, lon: 23.95, weight: 0.30 },
+  { id: 'narpio',     name: 'Närpiö (Pohjanmaa)',           lat: 62.47, lon: 21.34, weight: 0.21 },
+  { id: 'lestijarvi', name: 'Lestijärvi (Keski-Pohjanmaa)', lat: 63.53, lon: 24.66, weight: 0.13 },
+  { id: 'pori',       name: 'Pori (Satakunta)',             lat: 61.48, lon: 21.80, weight: 0.11 },
+  { id: 'simo',       name: 'Simo (Lappi)',                 lat: 65.66, lon: 25.06, weight: 0.10 },
+  { id: 'pitea_se1',  name: 'Piteå / Markbygden (SE1)',     lat: 65.32, lon: 20.65, weight: 0.15 },
 ];
 
 const SOUTH_FI_TEMP_POINT = { lat: 60.20, lon: 24.95 };
@@ -344,12 +345,13 @@ class WindPriceForecastService {
       clearTimeout(timeout);
       if (!res.ok) throw new Error(`Open-Meteo Archive HTTP ${res.status}`);
       const payload = await res.json();
-      if (!Array.isArray(payload) || payload.length < 6) throw new Error('Invalid archive payload');
+      if (!Array.isArray(payload) || payload.length < points.length) throw new Error('Invalid archive payload');
 
       const times = payload[0]?.hourly?.time || [];
       const regionWinds = WIND_REGIONS.map((_, idx) => payload[idx]?.hourly?.wind_speed_100m || []);
-      const southTemps = payload[5]?.hourly?.temperature_2m || [];
-      const southSolar = payload[5]?.hourly?.shortwave_radiation || [];
+      const southIdx = WIND_REGIONS.length;
+      const southTemps = payload[southIdx]?.hourly?.temperature_2m || [];
+      const southSolar = payload[southIdx]?.hourly?.shortwave_radiation || [];
 
       const samples = [];
       for (let i = 0; i < times.length; i++) {
@@ -584,7 +586,7 @@ class WindPriceForecastService {
 
       if (!res.ok) throw new Error(`Open-Meteo HTTP ${res.status}`);
       const payload = await res.json();
-      if (!Array.isArray(payload) || payload.length < 6) {
+      if (!Array.isArray(payload) || payload.length < points.length) {
         throw new Error('Unexpected Open-Meteo multi-point payload');
       }
 
@@ -592,8 +594,9 @@ class WindPriceForecastService {
       if (times.length === 0) throw new Error('Empty hourly timeline from Open-Meteo');
 
       const regionWinds = WIND_REGIONS.map((_, idx) => payload[idx]?.hourly?.wind_speed_100m || []);
-      const southTemps = payload[5]?.hourly?.temperature_2m || [];
-      const southSolar = payload[5]?.hourly?.shortwave_radiation || [];
+      const southIdx = WIND_REGIONS.length;
+      const southTemps = payload[southIdx]?.hourly?.temperature_2m || [];
+      const southSolar = payload[southIdx]?.hourly?.shortwave_radiation || [];
 
       const firstMs = Date.parse(times[0] + 'Z');
       const lastMs = Date.parse(times[times.length - 1] + 'Z') + 3600000;

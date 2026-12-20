@@ -433,19 +433,45 @@ class SterilizationService {
     }
 
     // Condition B: Cheap night/window opportunistic trigger (after midpoint ~10–11d, spot <= 4.0 snt/kWh, inside cheapest 2h total-cost window)
+    // Uses 5-day wind forecast lookahead: if a significantly cheaper windy night (>= 2.5 snt/kWh cheaper) is forecasted
+    // within the next 48h AND we still have margin before max_interval_days, wait for the windier night!
     const opportunisticDays = settings.min_interval_days + (settings.max_interval_days - settings.min_interval_days) * 0.5;
     if (
       daysSinceLast >= opportunisticDays &&
+      daysSinceLast < settings.max_interval_days &&
       currentPriceCents !== null &&
       currentPriceCents <= 4.0 &&
       isCurrentlyInCheapest
     ) {
-      console.log(`[STERILIZATION] 🌙 Älykäs sterilointi aktivoitu: Edullinen yöikkuna (spot ${currentPriceCents.toFixed(2)} snt/kWh) ja edellisestä ajosta ${daysSinceLast} pv.`);
-      await this.startSterilization(
-        `Edullinen pörssisähkö (${currentPriceCents.toFixed(2)} snt/kWh) · Edellisestä desinfioinnista ${Math.floor(daysSinceLast)} pv`,
-        false
-      );
-      return;
+      let deferForWindyNight = false;
+      try {
+        const daysLeftToMax = settings.max_interval_days - daysSinceLast;
+        if (daysLeftToMax >= 1.5) {
+          const windForecast = require('../wind-price-forecast');
+          const lookaheadEnd = now + Math.min(48, (daysLeftToMax - 0.5) * 24) * 3600 * 1000;
+          const futureHrs = (windForecast.getCachedHourly?.() || []).filter(
+            (h) => h.time > now + 6 * 3600 * 1000 && h.time <= lookaheadEnd && typeof h.forecastCents === 'number'
+          );
+          if (futureHrs.length >= 6) {
+            const minFutureSpotVat0 = Math.min(...futureHrs.map((h) => h.forecastCents / 1.255));
+            if (minFutureSpotVat0 <= currentPriceCents - 2.5) {
+              deferForWindyNight = true;
+              console.log(
+                `[STERILIZATION] 💨 Tuuliennuste lupaa halvemman ikkunan (${minFutureSpotVat0.toFixed(1)} vs nyt ${currentPriceCents.toFixed(1)} snt) — odotetaan edullisempaa yötä.`
+              );
+            }
+          }
+        }
+      } catch {}
+
+      if (!deferForWindyNight) {
+        console.log(`[STERILIZATION] 🌙 Älykäs sterilointi aktivoitu: Edullinen yöikkuna (spot ${currentPriceCents.toFixed(2)} snt/kWh) ja edellisestä ajosta ${daysSinceLast} pv.`);
+        await this.startSterilization(
+          `Edullinen pörssisähkö (${currentPriceCents.toFixed(2)} snt/kWh) · Edellisestä desinfioinnista ${Math.floor(daysSinceLast)} pv`,
+          false
+        );
+        return;
+      }
     }
 
     // Condition C: Guaranteed maximum interval reached (default 14d) -> run in cheapest 2h total-cost window (night transfer aware)

@@ -3,6 +3,7 @@ import type { HeishamonState, MqttStatus } from '../types/heishamon';
 import type { ZigbeeRegistry } from '../types/zigbee';
 import { StatusBar } from './StatusBar';
 import { CategoryHub, type CategoryId } from './CategoryHub';
+import { SavingsSummaryCard } from './SavingsSummaryCard';
 import { HeatingPage } from './HeatingPage';
 import { SaunaPage } from './SaunaPage';
 import { RoborockPage } from './RoborockPage';
@@ -281,6 +282,7 @@ export function Dashboard({
                 state={state}
                 onSelectCategory={(cat: CategoryId) => handleTabChange(cat)}
               />
+              <SavingsSummaryCard />
             </ErrorBoundary>
           )}
 
