@@ -68,6 +68,7 @@ const CHART_TOPICS: ChartTopicConfig[] = [
   { key: 'baseline_power', label: '🎯 Baseline (0.55 kW)', color: '#10b981', unit: 'W', yAxisId: 'right', dash: '3 3', category: 'electricity' },
   { key: 'electricity_price', label: '⚡ Pörssisähkö', color: '#facc15', unit: 'snt/kWh', yAxisId: 'right', dash: '4 2', category: 'electricity' },
   { key: 'wind_price_forecast', label: '🔮 Hintaennuste (tuuli 5 vrk)', color: '#38bdf8', unit: 'snt/kWh', yAxisId: 'right', dash: '6 3', category: 'electricity' },
+  { key: 'wind_price_locked_d1', label: '🎯 Lukittu ennuste (D+1)', color: '#f472b6', unit: 'snt/kWh', yAxisId: 'right', dash: '2 3', category: 'electricity' },
   { key: 'fi_wind_100m', label: '💨 Suomi tuuli-indeksi (100 m)', color: '#2dd4bf', unit: 'm/s', yAxisId: 'right', dash: '2 2', category: 'electricity' },
 
   // ─── Tapo-älypistorasiat ──────────────────────────────────────
@@ -163,7 +164,7 @@ const CustomTooltip = ({ active, payload, label, chartTopics }: any) => {
           valStr = p.value === 1 ? 'Käynnissä' : 'Pois';
         } else if (p.dataKey === 'herrfors_power' || p.dataKey === 'baseline_power') {
           valStr = `${typeof p.value === 'number' ? (p.value / 1000).toFixed(2) : p.value} kW`;
-        } else if (p.dataKey === 'electricity_price' || p.dataKey === 'wind_price_forecast') {
+        } else if (p.dataKey === 'electricity_price' || p.dataKey === 'wind_price_forecast' || p.dataKey === 'wind_price_locked_d1') {
           valStr = `${typeof p.value === 'number' ? p.value.toFixed(2) : p.value} snt/kWh`;
         } else if (p.dataKey === 'fi_wind_100m') {
           valStr = `${typeof p.value === 'number' ? p.value.toFixed(1) : p.value} m/s`;
@@ -221,6 +222,7 @@ function interpolateTimeline(
   herrforsRows: any[],
   weatherRows: any[],
   windForecastRows: any[] = [],
+  lockedForecastRows: any[] = [],
   maxGapMs: number = 75 * 60 * 1000
 ): ChartDataPoint[] {
   const seriesMap = new Map<string, { time: number; value: number }[]>();
@@ -233,6 +235,7 @@ function interpolateTimeline(
       topic === 'herrfors_power' ||
       topic === 'weather_temp' ||
       topic === 'wind_price_forecast' ||
+      topic === 'wind_price_locked_d1' ||
       topic === 'fi_wind_100m'
     ) continue;
     const rows = sensorsData[topic] || [];
@@ -338,6 +341,21 @@ function interpolateTimeline(
       wfWindSeries.sort((a, b) => a.time - b.time);
       seriesMap.set('fi_wind_100m', wfWindSeries);
     }
+  }
+
+  // 6. Locked D+1 Forecast History (for genuine forecast-vs-actual comparison)
+  if (selectedTopics.includes('wind_price_locked_d1') && Array.isArray(lockedForecastRows) && lockedForecastRows.length > 0) {
+    const lockedSeries: { time: number; value: number }[] = [];
+    for (const l of lockedForecastRows) {
+      const t = Number(l.time);
+      const val = l.d1Cents != null ? Number(l.d1Cents) : null;
+      if (!isNaN(t) && val !== null && !isNaN(val)) {
+        lockedSeries.push({ time: t, value: val });
+        timeSet.add(t);
+      }
+    }
+    lockedSeries.sort((a, b) => a.time - b.time);
+    seriesMap.set('wind_price_locked_d1', lockedSeries);
   }
 
   const allTimes = Array.from(timeSet).sort((a, b) => a - b);
@@ -598,12 +616,16 @@ export function HistoryChart({ onOpenTrend: _onOpenTrend }: HistoryChartProps = 
         t !== 'weather_temp' &&
         t !== 'baseline_power' &&
         t !== 'wind_price_forecast' &&
+        t !== 'wind_price_locked_d1' &&
         t !== 'fi_wind_100m'
     );
     const includePrice = selectedTopics.includes('electricity_price');
     const includeHerrfors = selectedTopics.includes('herrfors_power');
     const includeWeather = selectedTopics.includes('weather_temp');
-    const includeWindForecast = selectedTopics.includes('wind_price_forecast') || selectedTopics.includes('fi_wind_100m');
+    const includeWindForecast =
+      selectedTopics.includes('wind_price_forecast') ||
+      selectedTopics.includes('wind_price_locked_d1') ||
+      selectedTopics.includes('fi_wind_100m');
 
     const fetches: Promise<any>[] = [];
 
@@ -676,6 +698,7 @@ export function HistoryChart({ onOpenTrend: _onOpenTrend }: HistoryChartProps = 
           .then((res) => ({
             type: 'wind_forecast',
             hourly: (res.hourly ?? []).filter((h: any) => h.time >= fromMs - 3600_000),
+            lockedHistory: (res.lockedHistory ?? []).filter((l: any) => l.time >= fromMs - 3600_000),
           }))
       );
     }
@@ -688,6 +711,7 @@ export function HistoryChart({ onOpenTrend: _onOpenTrend }: HistoryChartProps = 
         let herrforsData: any[] = [];
         let weatherData: any[] = [];
         let windForecastData: any[] = [];
+        let lockedForecastData: any[] = [];
 
         for (const res of results) {
           if (res.type === 'sensors') {
@@ -714,10 +738,11 @@ export function HistoryChart({ onOpenTrend: _onOpenTrend }: HistoryChartProps = 
             weatherData = res.forecast;
           } else if (res.type === 'wind_forecast') {
             windForecastData = res.hourly;
+            lockedForecastData = res.lockedHistory ?? [];
           }
         }
 
-        const interpolated = interpolateTimeline(selectedTopics, sensorsData, pricesData, herrforsData, weatherData, windForecastData);
+        const interpolated = interpolateTimeline(selectedTopics, sensorsData, pricesData, herrforsData, weatherData, windForecastData, lockedForecastData);
         setData(interpolated);
       })
       .catch((err) => {

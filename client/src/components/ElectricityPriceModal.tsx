@@ -92,6 +92,17 @@ export const ElectricityPriceModal: React.FC<ElectricityPriceModalProps> = ({
   const [prices, setPrices] = useState<NordpoolPrice[]>([]);
   const [windForecast, setWindForecast] = useState<{
     current?: { windMs: number; windPowerPct: number; forecastCents: number } | null;
+    accuracy?: {
+      model?: {
+        daysUsed?: number;
+        outOfSampleMaeCents?: number | null;
+        outOfSampleR?: number | null;
+      } | null;
+      locked?: {
+        d1?: { hours: number; maeCents: number; biasCents: number; correlationR: number | null } | null;
+        d2?: { hours: number; maeCents: number; biasCents: number; correlationR: number | null } | null;
+      };
+    };
     daily?: Array<{
       date: string;
       avgWindMs: number;
@@ -987,6 +998,11 @@ export const ElectricityPriceModal: React.FC<ElectricityPriceModalProps> = ({
                   {windForecast.current && (
                     <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
                       Nyt: <strong style={{ color: '#2dd4bf' }}>{windForecast.current.windMs} m/s</strong> ({windForecast.current.windPowerPct}% tuuliteho)
+                      {windForecast.accuracy?.locked?.d1 ? (
+                        <> · D+1 virhe: <strong style={{ color: '#f472b6' }}>±{windForecast.accuracy.locked.d1.maeCents.toFixed(1)} snt</strong></>
+                      ) : windForecast.accuracy?.model?.outOfSampleMaeCents != null ? (
+                        <> · Itseoppiva malli ({windForecast.accuracy.model.daysUsed} pv): <strong style={{ color: '#94a3b8' }}>MAE {windForecast.accuracy.model.outOfSampleMaeCents.toFixed(1)} snt</strong></>
+                      ) : null}
                     </span>
                   )}
                 </div>
