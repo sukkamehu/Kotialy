@@ -15,6 +15,7 @@ const victronEssOptimizer = require('./victron-ess-optimizer');
 const victronProfitCalculator = require('./victron-profit-calculator');
 const roborockService = require('./roborock-service');
 const nordpoolClient = require('./nordpool-client');
+const windPriceForecast = require('./wind-price-forecast');
 const weatherClient = require('./weather-client');
 const costCalculator = require('./cost-calculator');
 const apcService = require('./apc-service');
@@ -206,6 +207,7 @@ nordpoolClient.startScheduler(60 * 60 * 1000, () => {
 });
 weatherClient.setDb(require('./db'));
 weatherClient.startScheduler();
+windPriceForecast.startScheduler();
 victronEssOptimizer.start(wsBroadcast);
 victronProfitCalculator.startScheduler();
 costCalculator.startScheduler();

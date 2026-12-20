@@ -67,6 +67,8 @@ const CHART_TOPICS: ChartTopicConfig[] = [
   { key: 'herrfors_power', label: '🔌 Talon sähköteho (Herrfors)', color: '#ec4899', unit: 'W', yAxisId: 'right', category: 'electricity' },
   { key: 'baseline_power', label: '🎯 Baseline (0.55 kW)', color: '#10b981', unit: 'W', yAxisId: 'right', dash: '3 3', category: 'electricity' },
   { key: 'electricity_price', label: '⚡ Pörssisähkö', color: '#facc15', unit: 'snt/kWh', yAxisId: 'right', dash: '4 2', category: 'electricity' },
+  { key: 'wind_price_forecast', label: '🔮 Hintaennuste (tuuli 5 vrk)', color: '#38bdf8', unit: 'snt/kWh', yAxisId: 'right', dash: '6 3', category: 'electricity' },
+  { key: 'fi_wind_100m', label: '💨 Suomi tuuli-indeksi (100 m)', color: '#2dd4bf', unit: 'm/s', yAxisId: 'right', dash: '2 2', category: 'electricity' },
 
   // ─── Tapo-älypistorasiat ──────────────────────────────────────
   { key: 'tapo/total_power', label: '🔌 Tapo Yhteisteho', color: '#818cf8', unit: 'W', yAxisId: 'right', category: 'tapo' },
@@ -161,8 +163,10 @@ const CustomTooltip = ({ active, payload, label, chartTopics }: any) => {
           valStr = p.value === 1 ? 'Käynnissä' : 'Pois';
         } else if (p.dataKey === 'herrfors_power' || p.dataKey === 'baseline_power') {
           valStr = `${typeof p.value === 'number' ? (p.value / 1000).toFixed(2) : p.value} kW`;
-        } else if (p.dataKey === 'electricity_price') {
+        } else if (p.dataKey === 'electricity_price' || p.dataKey === 'wind_price_forecast') {
           valStr = `${typeof p.value === 'number' ? p.value.toFixed(2) : p.value} snt/kWh`;
+        } else if (p.dataKey === 'fi_wind_100m') {
+          valStr = `${typeof p.value === 'number' ? p.value.toFixed(1) : p.value} m/s`;
         } else if (p.dataKey === 'weather_temp' || p.dataKey.includes('Temp')) {
           valStr = `${typeof p.value === 'number' && p.value > 0 ? '+' : ''}${typeof p.value === 'number' ? p.value.toFixed(1) : p.value} °C`;
         } else if (unit === 'W' && typeof p.value === 'number' && Math.abs(p.value) >= 1000) {
@@ -216,6 +220,7 @@ function interpolateTimeline(
   priceRows: any[],
   herrforsRows: any[],
   weatherRows: any[],
+  windForecastRows: any[] = [],
   maxGapMs: number = 75 * 60 * 1000
 ): ChartDataPoint[] {
   const seriesMap = new Map<string, { time: number; value: number }[]>();
@@ -223,7 +228,13 @@ function interpolateTimeline(
 
   // 1. Heatpump and MQTT Sensors
   for (const topic of selectedTopics) {
-    if (topic === 'electricity_price' || topic === 'herrfors_power' || topic === 'weather_temp') continue;
+    if (
+      topic === 'electricity_price' ||
+      topic === 'herrfors_power' ||
+      topic === 'weather_temp' ||
+      topic === 'wind_price_forecast' ||
+      topic === 'fi_wind_100m'
+    ) continue;
     const rows = sensorsData[topic] || [];
     const isRtl = topic.toLowerCase().includes('rtl433');
     const isHumidity = topic.toLowerCase().includes('humidity') || topic.toLowerCase().includes('kosteus');
@@ -297,6 +308,36 @@ function interpolateTimeline(
     }
     weatherSeries.sort((a, b) => a.time - b.time);
     seriesMap.set('weather_temp', weatherSeries);
+  }
+
+  // 5. Finland 100m Wind Index & Wind-Driven Electricity Price Forecast
+  if (Array.isArray(windForecastRows) && windForecastRows.length > 0) {
+    if (selectedTopics.includes('wind_price_forecast')) {
+      const wfPriceSeries: { time: number; value: number }[] = [];
+      for (const w of windForecastRows) {
+        const t = Number(w.time);
+        const val = Number(w.forecastCents);
+        if (!isNaN(t) && !isNaN(val)) {
+          wfPriceSeries.push({ time: t, value: val });
+          timeSet.add(t);
+        }
+      }
+      wfPriceSeries.sort((a, b) => a.time - b.time);
+      seriesMap.set('wind_price_forecast', wfPriceSeries);
+    }
+    if (selectedTopics.includes('fi_wind_100m')) {
+      const wfWindSeries: { time: number; value: number }[] = [];
+      for (const w of windForecastRows) {
+        const t = Number(w.time);
+        const val = Number(w.windMs);
+        if (!isNaN(t) && !isNaN(val)) {
+          wfWindSeries.push({ time: t, value: val });
+          timeSet.add(t);
+        }
+      }
+      wfWindSeries.sort((a, b) => a.time - b.time);
+      seriesMap.set('fi_wind_100m', wfWindSeries);
+    }
   }
 
   const allTimes = Array.from(timeSet).sort((a, b) => a - b);
@@ -550,10 +591,19 @@ export function HistoryChart({ onOpenTrend: _onOpenTrend }: HistoryChartProps = 
     setLoading(true);
     setError(null);
 
-    const sensorTopics = selectedTopics.filter((t) => t !== 'electricity_price' && t !== 'herrfors_power' && t !== 'weather_temp' && t !== 'baseline_power');
+    const sensorTopics = selectedTopics.filter(
+      (t) =>
+        t !== 'electricity_price' &&
+        t !== 'herrfors_power' &&
+        t !== 'weather_temp' &&
+        t !== 'baseline_power' &&
+        t !== 'wind_price_forecast' &&
+        t !== 'fi_wind_100m'
+    );
     const includePrice = selectedTopics.includes('electricity_price');
     const includeHerrfors = selectedTopics.includes('herrfors_power');
     const includeWeather = selectedTopics.includes('weather_temp');
+    const includeWindForecast = selectedTopics.includes('wind_price_forecast') || selectedTopics.includes('fi_wind_100m');
 
     const fetches: Promise<any>[] = [];
 
@@ -616,6 +666,20 @@ export function HistoryChart({ onOpenTrend: _onOpenTrend }: HistoryChartProps = 
       );
     }
 
+    if (includeWindForecast) {
+      fetches.push(
+        apiFetch('/api/electricity/wind-forecast')
+          .then((r) => {
+            if (!r.ok) throw new Error(`Tuuliennusteen haku epäonnistui (${r.status})`);
+            return r.json();
+          })
+          .then((res) => ({
+            type: 'wind_forecast',
+            hourly: (res.hourly ?? []).filter((h: any) => h.time >= fromMs - 3600_000),
+          }))
+      );
+    }
+
     Promise.all(fetches)
       .then((results) => {
         if (cancelled) return;
@@ -623,6 +687,7 @@ export function HistoryChart({ onOpenTrend: _onOpenTrend }: HistoryChartProps = 
         let pricesData: any[] = [];
         let herrforsData: any[] = [];
         let weatherData: any[] = [];
+        let windForecastData: any[] = [];
 
         for (const res of results) {
           if (res.type === 'sensors') {
@@ -647,10 +712,12 @@ export function HistoryChart({ onOpenTrend: _onOpenTrend }: HistoryChartProps = 
             herrforsData = res.readings;
           } else if (res.type === 'weather') {
             weatherData = res.forecast;
+          } else if (res.type === 'wind_forecast') {
+            windForecastData = res.hourly;
           }
         }
 
-        const interpolated = interpolateTimeline(selectedTopics, sensorsData, pricesData, herrforsData, weatherData);
+        const interpolated = interpolateTimeline(selectedTopics, sensorsData, pricesData, herrforsData, weatherData, windForecastData);
         setData(interpolated);
       })
       .catch((err) => {
@@ -900,7 +967,7 @@ export function HistoryChart({ onOpenTrend: _onOpenTrend }: HistoryChartProps = 
             {
               id: 'electricity',
               label: '⚡ Sähkö & Pörssi',
-              topics: ['herrfors_power', 'electricity_price', 'main/Heat_Power_Production', 'main/Compressor_Freq'],
+              topics: ['electricity_price', 'wind_price_forecast', 'fi_wind_100m'],
             },
             {
               id: 'indoor',

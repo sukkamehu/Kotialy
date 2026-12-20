@@ -90,6 +90,20 @@ export const ElectricityPriceModal: React.FC<ElectricityPriceModalProps> = ({
   );
   const [viewMode, setViewMode] = useState<PriceViewMode>('chart');
   const [prices, setPrices] = useState<NordpoolPrice[]>([]);
+  const [windForecast, setWindForecast] = useState<{
+    current?: { windMs: number; windPowerPct: number; forecastCents: number } | null;
+    daily?: Array<{
+      date: string;
+      avgWindMs: number;
+      avgWindPowerPct: number;
+      avgTempC: number;
+      avgForecastCents: number;
+      minForecastCents: number;
+      maxForecastCents: number;
+      source: string;
+      level: 'halpa' | 'normaali' | 'kallis';
+    }>;
+  } | null>(null);
   const [stats, setStats] = useState<NordpoolStats | null>(null);
   const [currentPriceEur, setCurrentPriceEur] = useState<number | null>(null);
   const [cheapest3h, setCheapest3h] = useState<NordpoolWindow | null>(null);
@@ -155,20 +169,23 @@ export const ElectricityPriceModal: React.FC<ElectricityPriceModalProps> = ({
       apiFetch('/api/nordpool/cheapest?hours=3'),
       apiFetch('/api/nordpool/cheapest?hours=6'),
       apiFetch(`/api/nordpool/prices?from=${fromMs}&to=${toMs}`),
+      apiFetch('/api/electricity/wind-forecast').catch(() => null),
     ])
-      .then(async ([curRes, statsRes, cheap3Res, cheap6Res, pricesRes]) => {
+      .then(async ([curRes, statsRes, cheap3Res, cheap6Res, pricesRes, windRes]) => {
         if (cancelled) return;
         const curJson = curRes.ok ? await curRes.json() : null;
         const statsJson = statsRes.ok ? await statsRes.json() : null;
         const cheap3Json = cheap3Res.ok ? await cheap3Res.json() : null;
         const cheap6Json = cheap6Res.ok ? await cheap6Res.json() : null;
         const pricesJson = pricesRes.ok ? await pricesRes.json() : null;
+        const windJson = windRes && windRes.ok ? await windRes.json() : null;
 
         if (curJson && typeof curJson.price === 'number') setCurrentPriceEur(curJson.price);
         if (statsJson && typeof statsJson.count === 'number') setStats(statsJson);
         if (cheap3Json && cheap3Json.start) setCheapest3h(cheap3Json);
         if (cheap6Json && cheap6Json.start) setCheapest6h(cheap6Json);
         if (pricesJson && Array.isArray(pricesJson.prices)) setPrices(pricesJson.prices);
+        if (windJson && Array.isArray(windJson.daily)) setWindForecast(windJson);
       })
       .catch((err) => {
         console.error('Failed to fetch electricity prices in modal:', err);
@@ -949,6 +966,57 @@ export const ElectricityPriceModal: React.FC<ElectricityPriceModalProps> = ({
                     );
                   });
                 })()}
+              </div>
+            )}
+
+            {/* 5-day Finland 100m Wind Corridor & Electricity Price Forecast */}
+            {windForecast?.daily && windForecast.daily.length > 0 && (
+              <div
+                style={{
+                  marginTop: 10,
+                  padding: '10px 12px',
+                  borderRadius: 12,
+                  background: 'rgba(56, 189, 248, 0.06)',
+                  border: '1px solid rgba(56, 189, 248, 0.18)',
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8, flexWrap: 'wrap', gap: 6 }}>
+                  <span style={{ fontSize: 12, fontWeight: 700, color: '#38bdf8' }}>
+                    💨 5 vrk tuuli- & hintaennuste (länsirannikko 100 m)
+                  </span>
+                  {windForecast.current && (
+                    <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                      Nyt: <strong style={{ color: '#2dd4bf' }}>{windForecast.current.windMs} m/s</strong> ({windForecast.current.windPowerPct}% tuuliteho)
+                    </span>
+                  )}
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: `repeat(${Math.min(5, windForecast.daily.length)}, minmax(0, 1fr))`, gap: 6 }}>
+                  {windForecast.daily.map((d) => {
+                    const col = d.level === 'halpa' ? '#34d399' : d.level === 'kallis' ? '#f87171' : '#fbbf24';
+                    const dt = new Date(d.date + 'T12:00:00');
+                    const dayLbl = dt.toLocaleDateString('fi-FI', { weekday: 'short', day: 'numeric', month: 'numeric' });
+                    return (
+                      <div
+                        key={d.date}
+                        style={{
+                          padding: '7px 6px',
+                          borderRadius: 9,
+                          background: 'rgba(15, 23, 42, 0.55)',
+                          border: `1px solid ${col}33`,
+                          textAlign: 'center',
+                        }}
+                      >
+                        <div style={{ fontSize: 10.5, color: 'var(--text-muted)', fontWeight: 600 }}>{dayLbl}</div>
+                        <div style={{ fontSize: 13.5, fontWeight: 800, color: col, marginTop: 2 }}>
+                          ~{d.avgForecastCents.toFixed(1)} <span style={{ fontSize: 9.5, fontWeight: 500 }}>snt</span>
+                        </div>
+                        <div style={{ fontSize: 10, color: '#2dd4bf', marginTop: 2 }}>
+                          💨 {d.avgWindMs} m/s ({d.avgWindPowerPct}%)
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
             )}
 

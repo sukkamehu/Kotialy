@@ -28,6 +28,7 @@ const mqttClient = require('../mqtt-client');
 const zigbeeClient = require('../zigbee-client');
 const rtl433Client = require('../rtl433-client');
 const nordpoolClient = require('../nordpool-client');
+const windPriceForecast = require('../wind-price-forecast');
 const weatherClient = require('../weather-client');
 const costCalculator = require('../cost-calculator');
 const apcService = require('../apc-service');
@@ -388,6 +389,19 @@ router.get('/nordpool/cheapest', (req, res) => {
   const to  = now + 24 * 60 * 60 * 1000;
   const window = nordpoolClient.findCheapestWindow(hours, now, to);
   res.json(window || { message: 'Not enough data' });
+});
+
+/**
+ * GET /api/electricity/wind-forecast
+ * Returns 5-region FI 100m wind corridor forecast & wind-driven electricity price forecast (past 48h + next 5 days).
+ */
+router.get('/electricity/wind-forecast', async (req, res) => {
+  try {
+    const data = await windPriceForecast.getForecast();
+    res.json(data);
+  } catch (err) {
+    res.status(502).json({ error: 'Tuuliennusteen haku epäonnistui', details: err.message });
+  }
 });
 
 // ─── Weather Routes ──────────────────────────────────────────────────────────
