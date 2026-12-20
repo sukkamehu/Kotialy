@@ -23,6 +23,7 @@ interface ChartTopicConfig {
 }
 
 const BASELINE_POWER_KW = 0.55;
+const BASELINE_POWER_W = BASELINE_POWER_KW * 1000;
 
 const CHART_TOPICS: ChartTopicConfig[] = [
   // ─── VILP & Lämmitys ──────────────────────────────────────────
@@ -63,8 +64,8 @@ const CHART_TOPICS: ChartTopicConfig[] = [
   { key: 'tuya/temperature_humidity_sensor/humidity', label: '🌡️ T&H lisäanturi kosteus', color: '#e11d48', unit: '%', yAxisId: 'right', dash: '2 2', category: 'smartlife' },
 
   // ─── Sähkö & Pörssihinta ───────────────────────────────────────
-  { key: 'herrfors_power', label: '🔌 Talon sähköteho (Herrfors)', color: '#ec4899', unit: 'kW', yAxisId: 'right', category: 'electricity' },
-  { key: 'baseline_power', label: '🎯 Baseline (0.55 kW)', color: '#10b981', unit: 'kW', yAxisId: 'right', dash: '3 3', category: 'electricity' },
+  { key: 'herrfors_power', label: '🔌 Talon sähköteho (Herrfors)', color: '#ec4899', unit: 'W', yAxisId: 'right', category: 'electricity' },
+  { key: 'baseline_power', label: '🎯 Baseline (0.55 kW)', color: '#10b981', unit: 'W', yAxisId: 'right', dash: '3 3', category: 'electricity' },
   { key: 'electricity_price', label: '⚡ Pörssisähkö', color: '#facc15', unit: 'snt/kWh', yAxisId: 'right', dash: '4 2', category: 'electricity' },
 
   // ─── Tapo-älypistorasiat ──────────────────────────────────────
@@ -159,12 +160,12 @@ const CustomTooltip = ({ active, payload, label, chartTopics }: any) => {
         if (p.dataKey === 'main/Defrosting_State') {
           valStr = p.value === 1 ? 'Käynnissä' : 'Pois';
         } else if (p.dataKey === 'herrfors_power' || p.dataKey === 'baseline_power') {
-          valStr = `${typeof p.value === 'number' ? p.value.toFixed(2) : p.value} kW`;
+          valStr = `${typeof p.value === 'number' ? (p.value / 1000).toFixed(2) : p.value} kW`;
         } else if (p.dataKey === 'electricity_price') {
           valStr = `${typeof p.value === 'number' ? p.value.toFixed(2) : p.value} snt/kWh`;
         } else if (p.dataKey === 'weather_temp' || p.dataKey.includes('Temp')) {
           valStr = `${typeof p.value === 'number' && p.value > 0 ? '+' : ''}${typeof p.value === 'number' ? p.value.toFixed(1) : p.value} °C`;
-        } else if (unit === 'W' && typeof p.value === 'number' && p.value >= 1000) {
+        } else if (unit === 'W' && typeof p.value === 'number' && Math.abs(p.value) >= 1000) {
           valStr = `${(p.value / 1000).toFixed(2)} kW`;
         } else if (unit === 'kWh' && typeof p.value === 'number') {
           valStr = `${p.value.toFixed(2)} kWh`;
@@ -194,9 +195,9 @@ const CustomTooltip = ({ active, payload, label, chartTopics }: any) => {
           fontSize: 11,
         }}>
           <span style={{ color: 'var(--text-muted)' }}>🎯 Baseline ({BASELINE_POWER_KW} kW):</span>
-          {herrforsVal > BASELINE_POWER_KW + 0.05 ? (
+          {herrforsVal > BASELINE_POWER_W + 50 ? (
             <span style={{ color: '#fb923c', fontWeight: 600 }}>
-              +{((herrforsVal - BASELINE_POWER_KW) * 1000).toFixed(0)} W ({((herrforsVal - BASELINE_POWER_KW)).toFixed(2)} kW)
+              +{(herrforsVal - BASELINE_POWER_W).toFixed(0)} W ({((herrforsVal - BASELINE_POWER_W) / 1000).toFixed(2)} kW)
             </span>
           ) : (
             <span style={{ color: '#34d399', fontWeight: 600 }}>
@@ -267,15 +268,15 @@ function interpolateTimeline(
     seriesMap.set('electricity_price', priceSeries);
   }
 
-  // 3. Herrfors Whole House Power (kW = 15min kWh * 4)
+  // 3. Herrfors Whole House Power (W = 15min kWh * 4000, aligned 1:1 with Victron/VILP/Tapo W series)
   if (selectedTopics.includes('herrfors_power') && Array.isArray(herrforsRows)) {
     const herrforsSeries: { time: number; value: number }[] = [];
     for (const h of herrforsRows) {
       const t = Number(h.start_time || h.timestamp || h.time);
       const kwh = Number(h.consumption_kwh != null ? h.consumption_kwh : h.value || 0);
       if (!isNaN(t) && !isNaN(kwh)) {
-        const kw = Number((kwh * 4).toFixed(2));
-        herrforsSeries.push({ time: t, value: kw });
+        const watts = Math.round(kwh * 4000);
+        herrforsSeries.push({ time: t, value: watts });
         timeSet.add(t);
       }
     }
@@ -318,7 +319,7 @@ function interpolateTimeline(
     const pt: ChartDataPoint = { time: t };
 
     if (selectedTopics.includes('baseline_power')) {
-      pt['baseline_power'] = BASELINE_POWER_KW;
+      pt['baseline_power'] = BASELINE_POWER_W;
     }
 
     for (const topic of selectedTopics) {
@@ -1205,7 +1206,7 @@ export function HistoryChart({ onOpenTrend: _onOpenTrend }: HistoryChartProps = 
                     tickFormatter={(v) => `${Math.round(v * 10) / 10}°`}
                   />
                 )}
-                {/* Right Y Axis for Price (c/kWh), Power (kW), Compressor Freq (Hz) */}
+                {/* Right Y Axis for Price (c/kWh), Power (W/kW), Compressor Freq (Hz) */}
                 {hasRightAxis && (
                   <YAxis
                     yAxisId="right"
@@ -1215,14 +1216,21 @@ export function HistoryChart({ onOpenTrend: _onOpenTrend }: HistoryChartProps = 
                     tick={{ fill: 'var(--text-muted)', fontSize: 11 }}
                     axisLine={false}
                     tickLine={false}
-                    width={42}
+                    width={52}
+                    tickFormatter={(v: number) => {
+                      if (Math.abs(v) >= 1000) {
+                        const kw = v / 1000;
+                        return `${Number.isInteger(kw) ? kw : kw.toFixed(1)} kW`;
+                      }
+                      return String(Math.round(v * 10) / 10);
+                    }}
                   />
                 )}
                 <Tooltip content={<CustomTooltip chartTopics={chartTopics} />} />
                 {(selectedTopics.includes('herrfors_power') || selectedTopics.includes('baseline_power')) && (
                   <ReferenceLine
                     yAxisId="right"
-                    y={BASELINE_POWER_KW}
+                    y={BASELINE_POWER_W}
                     stroke="#10b981"
                     strokeDasharray="3 3"
                     strokeWidth={1.5}
