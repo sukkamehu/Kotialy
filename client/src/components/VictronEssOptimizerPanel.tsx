@@ -43,20 +43,29 @@ function fmtTime(ts: number): string {
   return `${String(d.getHours()).padStart(2, '0')}:00`;
 }
 
-function fmtDayTime(ts: number): string {
+function getDayPrefix(ts: number, short = false): string {
   const d = new Date(ts);
   const now = new Date();
-  const isToday = d.toDateString() === now.toDateString();
-  const prefix = isToday ? 'Tänään' : 'Huomenna';
-  return `${prefix} ${String(d.getHours()).padStart(2, '0')}:00`;
+  const dMid = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const nMid = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const diffDays = Math.round((dMid - nMid) / 86400000);
+  if (diffDays === 0) return short ? '' : 'Tänään';
+  if (diffDays === 1) return short ? 'Huom. ' : 'Huomenna';
+  if (diffDays === 2) return short ? 'Ylihuom. ' : 'Ylihuomenna';
+  const dm = `${d.getDate()}.${d.getMonth() + 1}.`;
+  return short ? `${dm} ` : dm;
+}
+
+function fmtDayTime(ts: number): string {
+  const d = new Date(ts);
+  return `${getDayPrefix(ts, false)} ${String(d.getHours()).padStart(2, '0')}:00`;
 }
 
 function fmtWindow(win: { startTime: number; endTime: number; hours: number } | null): string {
   if (!win) return 'Ei suunniteltu';
   const s = new Date(win.startTime);
   const e = new Date(win.endTime);
-  const now = new Date();
-  const dayLabel = s.toDateString() === now.toDateString() ? '' : 'Huom. ';
+  const dayLabel = getDayPrefix(win.startTime, true);
   return `${dayLabel}${String(s.getHours()).padStart(2, '0')}:00–${String(e.getHours()).padStart(2, '0')}:00 (${win.hours} h)`;
 }
 
@@ -1030,7 +1039,8 @@ export const VictronEssOptimizerPanel: React.FC<VictronEssOptimizerPanelProps> =
                   >
                     <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.06)" vertical={false} />
                     <XAxis
-                      dataKey="tickLabel"
+                      dataKey="idx"
+                      tickFormatter={(v) => chartData[Number(v)]?.tickLabel ?? ''}
                       tick={{ fill: '#94a3b8', fontSize: 11 }}
                       axisLine={{ stroke: 'rgba(255,255,255,0.1)' }}
                       tickLine={false}
