@@ -166,6 +166,8 @@ export interface VictronOptimizerEssPayload {
 export interface VictronOptimizerSlot {
   startTime: number;
   endTime: number;
+  durationHours?: number;
+  durationMinutes?: number;
   hour: number;
   isCurrent: boolean;
   isForecast?: boolean;
@@ -212,6 +214,7 @@ export interface VictronOptimizerPlan {
     hwChargeCapReason: string | null;
   };
   horizonHours: number;
+  resolution?: '15m' | '1h';
   hasTomorrowPrices: boolean;
   windForecastHours?: number;
   loadForecastSource?: 'vrm_blended' | 'weather_vilp' | string;

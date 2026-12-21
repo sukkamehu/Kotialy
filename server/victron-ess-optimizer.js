@@ -307,11 +307,12 @@ function computePlan() {
   const hw = getEffectiveHardwareLimits(victronStatus, cfg);
 
   const now = Date.now();
+  const currentQuarterStart = Math.floor(now / 900000) * 900000;
   const currentHourStart = Math.floor(now / 3600000) * 3600000;
   const horizonEnd = currentHourStart + 48 * 3600000;
 
   // Fetch Nord Pool 15-min spot prices, weather forecast & optional VRM ML forecast
-  const rawPrices = nordpoolClient.getPrices(currentHourStart, horizonEnd);
+  const rawPrices = nordpoolClient.getPrices(currentQuarterStart, horizonEnd);
   const weatherRows = weatherClient.getForecast(currentHourStart - 3600000, horizonEnd + 3600000);
   const currentQuarter = nordpoolClient.getCurrentPrice();
   const vrmFc = victronVrmClient.getHourlyForecastForOptimizer();
@@ -326,45 +327,52 @@ function computePlan() {
     }
   }
 
-  // Group 15-min Nord Pool prices into hourly planning slots
-  const hourBuckets = new Map();
+  // Build native 15-min (or hourly if 1h source) planning slots from official Nord Pool records
+  const rawSlotsMap = new Map();
   for (const p of rawPrices) {
-    const hKey = Math.floor(p.start_time / 3600000) * 3600000;
-    if (!hourBuckets.has(hKey)) {
-      hourBuckets.set(hKey, []);
+    if (p.end_time <= now) continue;
+    if (!rawSlotsMap.has(p.start_time)) {
+      rawSlotsMap.set(p.start_time, {
+        startTime: p.start_time,
+        endTime: p.end_time,
+        spotVat0Cents: p.price / 10, // EUR/MWh -> snt/kWh (VAT 0%)
+        isForecast: false,
+      });
     }
-    hourBuckets.get(hKey).push(p);
   }
 
-  const sortedHours = Array.from(hourBuckets.keys()).sort((a, b) => a - b);
+  const rawSlots = Array.from(rawSlotsMap.values()).sort((a, b) => a.startTime - b.startTime);
 
   // Check if tomorrow's Nord Pool prices are already published
   const tomorrowMidnight = new Date();
   tomorrowMidnight.setHours(24, 0, 0, 0);
-  const hasTomorrowPrices = sortedHours.some((ts) => ts >= tomorrowMidnight.getTime() + 6 * 3600000);
+  const hasTomorrowPrices = rawSlots.some((s) => s.startTime >= tomorrowMidnight.getTime() + 6 * 3600000);
 
-  // Extend horizon up to 48h using our self-learning 5-region FI wind-price forecast for hours not yet published by Nord Pool
-  const windForecastByHour = new Map();
+  // Extend horizon up to 48h using our self-learning 5-region FI wind-price forecast (1h slots) beyond published Nord Pool hours
   let windForecastHours = 0;
-  if (sortedHours.length > 0) {
-    const lastOfficialHr = sortedHours[sortedHours.length - 1];
+  if (rawSlots.length > 0) {
+    const lastOfficialEnd = rawSlots[rawSlots.length - 1].endTime;
     const cachedWind = windPriceForecast.getCachedHourly();
     for (const wf of cachedWind) {
       const hKey = Math.floor(wf.time / 3600000) * 3600000;
-      if (hKey > lastOfficialHr && hKey < horizonEnd && !hourBuckets.has(hKey) && typeof wf.forecastCents === 'number') {
-        windForecastByHour.set(hKey, wf);
-        sortedHours.push(hKey);
+      if (hKey >= lastOfficialEnd && hKey < horizonEnd && !rawSlotsMap.has(hKey) && typeof wf.forecastCents === 'number') {
+        rawSlots.push({
+          startTime: hKey,
+          endTime: hKey + 3600000,
+          spotVat0Cents: wf.forecastCents / 1.255, // VAT-inc -> VAT 0%
+          isForecast: true,
+        });
         windForecastHours++;
       }
     }
     if (windForecastHours > 0) {
-      sortedHours.sort((a, b) => a - b);
+      rawSlots.sort((a, b) => a.startTime - b.startTime);
     }
   }
   const autoBalance = getAutoBalanceStatus(cfg, victronStatus, now);
   const emergencyLock = getEmergencyLock();
 
-  if (sortedHours.length === 0) {
+  if (rawSlots.length === 0) {
     const fallbackDirective = {
       action: 'HOLD',
       actionLabel: ACTION_META.HOLD.label,
@@ -412,33 +420,19 @@ function computePlan() {
     return emptyPlan;
   }
 
-  // Build hourly slot inputs (official Nord Pool + wind-forecast lookahead beyond published hours)
-  const slotsInput = sortedHours.map((hTs, idx) => {
-    const quarters = hourBuckets.get(hTs);
-    const windFc = !quarters ? windForecastByHour.get(hTs) : null;
-    const isForecast = Boolean(windFc);
-    let spotVat0Cents;
+  // Build 15-min (official Nord Pool) + 1h (wind-forecast lookahead) DP slot inputs
+  const slotsInput = rawSlots.map((rs, idx) => {
+    const sTs = rs.startTime;
+    const eTs = rs.endTime;
+    const hTs = Math.floor(sTs / 3600000) * 3600000;
+    const isForecast = rs.isForecast;
+    const spotVat0Cents = rs.spotVat0Cents;
 
-    if (quarters) {
-      // For current hour (idx 0), average remaining quarters so we react to current 15-min price
-      const relevantQuarters =
-        idx === 0
-          ? quarters.filter((q) => q.end_time > now)
-          : quarters;
-      const usedQuarters = relevantQuarters.length > 0 ? relevantQuarters : quarters;
-      const avgEurMwh = usedQuarters.reduce((acc, q) => acc + q.price, 0) / usedQuarters.length;
-      spotVat0Cents = avgEurMwh / 10; // EUR/MWh -> snt/kWh (VAT 0%)
-    } else {
-      // Wind forecast outputs VAT-inclusive (25.5%) snt/kWh -> convert back to VAT 0% for tariff calculation
-      spotVat0Cents = windFc.forecastCents / 1.255;
-    }
-
-    const tariff = computeTariffPrices(spotVat0Cents, hTs, costSettings, cfg);
+    const tariff = computeTariffPrices(spotVat0Cents, sTs, costSettings, cfg);
 
     // Closest weather hour
     let weather = weatherByHour.get(hTs);
     if (!weather) {
-      // Fallback to nearest available weather point within +/- 3h
       let bestDiff = Infinity;
       for (const w of weatherRows) {
         const diff = Math.abs(w.time - hTs);
@@ -461,19 +455,21 @@ function computePlan() {
       estimatedLoadKw = round(Math.max(0, estimatedLoadKw - vrmEntry.solarKw), 2);
     }
 
-    // Gently blend live measured consumption into the current hour (idx === 0)
+    // Gently blend live measured consumption into the current active slot (idx === 0)
     if (idx === 0 && victronStatus?.connected && victronStatus.system?.acConsumptionPower > 50) {
       const liveKw = victronStatus.system.acConsumptionPower / 1000;
       estimatedLoadKw = round(liveKw * 0.6 + estimatedLoadKw * 0.4, 2);
     }
 
-    const remainingHours = idx === 0
-      ? Math.max(0.15, Math.min(1.0, (hTs + 3600000 - now) / 3600000))
-      : 1.0;
+    const fullDurH = Math.max(0.25, (eTs - sTs) / 3600000);
+    const remainingHours =
+      idx === 0
+        ? Math.max(0.05, Math.min(fullDurH, (eTs - now) / 3600000))
+        : fullDurH;
 
     return {
-      startTime: hTs,
-      endTime: hTs + 3600000,
+      startTime: sTs,
+      endTime: eTs,
       isCurrent: idx === 0,
       isForecast,
       ...tariff,
@@ -743,11 +739,12 @@ function computePlan() {
 
     const socStart = t === 0 ? round(hw.currentSoc, 1) : socGrid[curIdx];
     const socEnd = socGrid[move.nextIdx];
-    const baseSlotCostCents = slot.estimatedLoadKw * slot.buyPriceCents;
+    const slotDurH = slot.durationHours || 1.0;
+    const baseSlotCostCents = slot.estimatedLoadKw * slotDurH * slot.buyPriceCents;
 
     baselineCostCents += baseSlotCostCents;
     optimizedCostCents += move.realCostCents;
-    totalLoadKwh += slot.estimatedLoadKw;
+    totalLoadKwh += slot.estimatedLoadKw * slotDurH;
     if (slot.outdoorTempC !== null) {
       tempSum += slot.outdoorTempC;
       tempCount++;
@@ -789,6 +786,8 @@ function computePlan() {
     planSlots.push({
       startTime: slot.startTime,
       endTime: slot.endTime,
+      durationHours: slotDurH,
+      durationMinutes: Math.round((slot.endTime - slot.startTime) / 60000),
       hour: slot.hour,
       isCurrent: slot.isCurrent,
       isForecast: Boolean(slot.isForecast),
@@ -844,7 +843,7 @@ function computePlan() {
     return {
       startTime: slice[0].startTime,
       endTime: slice[slice.length - 1].endTime,
-      hours: slice.length,
+      hours: round(slice.reduce((acc, s) => acc + (s.durationHours || 0.25), 0), 2),
       totalKwh: round(totalKwh, 1),
       avgPriceCents: round(avgPrice, 2),
     };
@@ -985,7 +984,8 @@ function computePlan() {
     hardware: hw,
     autoBalance,
     emergencyLock,
-    horizonHours: T,
+    horizonHours: Math.round(slotsInput.reduce((acc, s) => acc + (s.durationHours || 0.25), 0)),
+    resolution: '15m',
     hasTomorrowPrices,
     windForecastHours,
     loadForecastSource: vrmBlendedHours >= 6 ? 'vrm_blended' : 'weather_vilp',

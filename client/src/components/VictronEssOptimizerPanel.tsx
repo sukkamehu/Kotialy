@@ -40,7 +40,7 @@ const ACTION_ICONS: Record<VictronOptimizerAction, string> = {
 
 function fmtTime(ts: number): string {
   const d = new Date(ts);
-  return `${String(d.getHours()).padStart(2, '0')}:00`;
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 }
 
 function getDayPrefix(ts: number, short = false): string {
@@ -58,7 +58,7 @@ function getDayPrefix(ts: number, short = false): string {
 
 function fmtDayTime(ts: number): string {
   const d = new Date(ts);
-  return `${getDayPrefix(ts, false)} ${String(d.getHours()).padStart(2, '0')}:00`;
+  return `${getDayPrefix(ts, false)} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 }
 
 function fmtWindow(win: { startTime: number; endTime: number; hours: number } | null): string {
@@ -66,7 +66,7 @@ function fmtWindow(win: { startTime: number; endTime: number; hours: number } | 
   const s = new Date(win.startTime);
   const e = new Date(win.endTime);
   const dayLabel = getDayPrefix(win.startTime, true);
-  return `${dayLabel}${String(s.getHours()).padStart(2, '0')}:00–${String(e.getHours()).padStart(2, '0')}:00 (${win.hours} h)`;
+  return `${dayLabel}${fmtTime(s.getTime())}–${fmtTime(e.getTime())} (${win.hours} h)`;
 }
 
 export const VictronEssOptimizerPanel: React.FC<VictronEssOptimizerPanelProps> = ({
@@ -77,6 +77,7 @@ export const VictronEssOptimizerPanel: React.FC<VictronEssOptimizerPanelProps> =
   const { plan, loading, saving, error, updateOptimizerSettings, recompute, setManualOverride, clearEmergencyLock } = useVictronOptimizer();
   const [showConfig, setShowConfig] = useState(false);
   const [viewMode, setViewMode] = useState<'chart' | 'table'>('chart');
+  const [chartResolution, setChartResolution] = useState<'15m' | '1h'>('15m');
   const [pinnedIdx, setPinnedIdx] = useState<number>(0);
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
   const [overrideDurationMin, setOverrideDurationMin] = useState<number>(15);
@@ -125,14 +126,62 @@ export const VictronEssOptimizerPanel: React.FC<VictronEssOptimizerPanelProps> =
     });
   }, [plan?.computedAt]);
 
+  const displaySlots = useMemo<VictronOptimizerSlot[]>(() => {
+    if (!plan?.slots || plan.slots.length === 0) return [];
+    if (chartResolution === '15m') return plan.slots;
+
+    const groups = new Map<number, VictronOptimizerSlot[]>();
+    for (const s of plan.slots) {
+      const hKey = Math.floor(s.startTime / 3600000) * 3600000;
+      if (!groups.has(hKey)) groups.set(hKey, []);
+      groups.get(hKey)!.push(s);
+    }
+
+    const out: VictronOptimizerSlot[] = [];
+    for (const [, list] of Array.from(groups.entries()).sort((a, b) => a[0] - b[0])) {
+      if (list.length === 1) {
+        out.push(list[0]);
+        continue;
+      }
+      const first = list[0];
+      const last = list[list.length - 1];
+      const avg = (fn: (x: VictronOptimizerSlot) => number) =>
+        Math.round((list.reduce((acc, x) => acc + fn(x), 0) / list.length) * 100) / 100;
+      const sum = (fn: (x: VictronOptimizerSlot) => number) =>
+        Math.round(list.reduce((acc, x) => acc + fn(x), 0) * 100) / 100;
+      const priority: Record<string, number> = { FEED_IN: 4, CHARGE: 3, SELF_CONSUME: 2, HOLD: 1 };
+      const bestSlot = [...list].sort((a, b) => (priority[b.action] || 0) - (priority[a.action] || 0))[0];
+
+      out.push({
+        ...bestSlot,
+        startTime: first.startTime,
+        endTime: last.endTime,
+        isCurrent: list.some((x) => x.isCurrent),
+        isForecast: list.every((x) => x.isForecast),
+        spotVat0Cents: avg((x) => x.spotVat0Cents),
+        spotWithVatCents: avg((x) => x.spotWithVatCents),
+        buyPriceCents: avg((x) => x.buyPriceCents),
+        sellPriceCents: avg((x) => x.sellPriceCents),
+        estimatedLoadKw: avg((x) => x.estimatedLoadKw),
+        gridChargeKwh: sum((x) => x.gridChargeKwh),
+        selfConsumeKwh: sum((x) => x.selfConsumeKwh),
+        feedInKwh: sum((x) => x.feedInKwh),
+        socStart: first.socStart,
+        socEnd: last.socEnd,
+      });
+    }
+    return out;
+  }, [plan?.slots, chartResolution]);
+
   const chartData = useMemo(() => {
-    if (!plan?.slots) return [];
-    return plan.slots.map((s, idx) => {
+    return displaySlots.map((s, idx) => {
       const d = new Date(s.startTime);
-      const isMidnight = d.getHours() === 0;
+      const isMidnight = d.getHours() === 0 && d.getMinutes() === 0;
       const tickLabel = isMidnight
         ? `${d.getDate()}.${d.getMonth() + 1}.`
-        : `${String(d.getHours()).padStart(2, '0')}`;
+        : d.getMinutes() === 0
+          ? `${String(d.getHours()).padStart(2, '0')}`
+          : `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
       return {
         idx,
         tickLabel,
@@ -145,17 +194,17 @@ export const VictronEssOptimizerPanel: React.FC<VictronEssOptimizerPanelProps> =
         raw: s,
       };
     });
-  }, [plan?.slots]);
+  }, [displaySlots]);
 
   const displayIdx = hoveredIdx !== null ? hoveredIdx : pinnedIdx;
 
   const activeSlot: VictronOptimizerSlot | null = useMemo(() => {
-    if (!plan?.slots || plan.slots.length === 0) return null;
-    if (displayIdx >= 0 && displayIdx < plan.slots.length) {
-      return plan.slots[displayIdx];
+    if (displaySlots.length === 0) return null;
+    if (displayIdx >= 0 && displayIdx < displaySlots.length) {
+      return displaySlots[displayIdx];
     }
-    return plan.slots[0];
-  }, [plan?.slots, displayIdx]);
+    return displaySlots[0];
+  }, [displaySlots, displayIdx]);
 
   const parseChartIdx = (raw: unknown): number | null => {
     if (raw === null || raw === undefined || raw === '') return null;
@@ -943,7 +992,29 @@ export const VictronEssOptimizerPanel: React.FC<VictronEssOptimizerPanelProps> =
             <span className="card-icon">📈</span>
             <span className="card-title">Lataus-, Purku- & Verkkoon syöttösuunnitelma ({plan?.horizonHours ?? 0} h)</span>
           </div>
-          <div style={{ display: 'flex', gap: 6 }}>
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className={`btn btn-xs ${chartResolution === '15m' ? 'btn-primary' : 'btn-secondary'}`}
+              onClick={() => {
+                setChartResolution('15m');
+                setPinnedIdx(0);
+                setHoveredIdx(null);
+              }}
+            >
+              ⏱️ 15 min
+            </button>
+            <button
+              type="button"
+              className={`btn btn-xs ${chartResolution === '1h' ? 'btn-primary' : 'btn-secondary'}`}
+              onClick={() => {
+                setChartResolution('1h');
+                setPinnedIdx(0);
+                setHoveredIdx(null);
+              }}
+            >
+              🕐 1 h
+            </button>
             <button
               type="button"
               className={`btn btn-xs ${viewMode === 'chart' ? 'btn-primary' : 'btn-secondary'}`}
@@ -956,7 +1027,7 @@ export const VictronEssOptimizerPanel: React.FC<VictronEssOptimizerPanelProps> =
               className={`btn btn-xs ${viewMode === 'table' ? 'btn-primary' : 'btn-secondary'}`}
               onClick={() => setViewMode('table')}
             >
-              📋 Tuntitaulukko
+              📋 Taulukko
             </button>
           </div>
         </div>
