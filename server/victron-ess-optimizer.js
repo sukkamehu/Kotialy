@@ -567,10 +567,17 @@ function computePlan() {
     dp[T][i] = -storedAboveMinKwh * terminalEnergyValueCents;
   }
 
+  // Anti-chatter mode-switching hysteresis for 15-min slots (~1.2 cents per mode switch ≈ 1.5 snt/kWh threshold)
+  // Prevents tiny 0.2-1.5 snt/kWh quarter-to-quarter noise from causing CHARGE->HOLD->CHARGE or isolated 15m blips,
+  // while still reacting immediately to genuine >= 2-3 snt/kWh intra-hour price jumps.
+  const prevLiveAction = lastPlan?.currentDirective?.action || null;
+  const SWITCH_PENALTY_CENTS = 1.2;
+
   // Backward induction: t = T - 1 down to 0
   for (let t = T - 1; t >= 0; t--) {
     const slot = slotsInput[t];
     const slotHours = slot.durationHours || 1.0;
+    const isQuarterSlot = slotHours <= 0.35;
     const loadKwh = slot.estimatedLoadKw * slotHours;
     const slotMaxChargeDcKwh = sustainedMaxChargeDcKw * slotHours;
     const slotMaxChargeAcKwh = maxChargeKw * 1.15 * slotHours;
@@ -597,10 +604,21 @@ function computePlan() {
         const socEnd = socGrid[j];
         const deltaSoc = socEnd - socStart;
         const deltaBattKwh = deltaSoc * kwhPerSocPct; // >0 charging, <0 discharging
+        const nextAction = t + 1 < T ? choice[t + 1][j]?.action || null : null;
+        const switchCostFor = (act) => {
+          let pen = 0;
+          if (isQuarterSlot && nextAction && act !== nextAction) {
+            pen += SWITCH_PENALTY_CENTS;
+          }
+          if (t === 0 && prevLiveAction && act !== prevLiveAction) {
+            pen += SWITCH_PENALTY_CENTS;
+          }
+          return pen;
+        };
 
         if (deltaSoc === 0) {
           // Action: HOLD (house runs from grid, battery rests)
-          const stepCost = loadKwh * buyC;
+          const stepCost = loadKwh * buyC + switchCostFor('HOLD');
           const total = stepCost + dp[t + 1][j];
           if (total < bestCost) {
             bestCost = total;
@@ -621,8 +639,8 @@ function computePlan() {
           const chargeAcKwh = deltaBattKwh / etaCh;
           if (chargeAcKwh > slotMaxChargeAcKwh + 0.05) continue;
 
-          // Objective includes real cost + wear + gentle night tie-breaker (only on charged energy, never house load)
-          const optStepCost = loadKwh * buyC + chargeAcKwh * chargeEffectiveBuyC + deltaBattKwh * halfWear;
+          // Objective includes real cost + wear + gentle night tie-breaker + anti-chatter switching hysteresis
+          const optStepCost = loadKwh * buyC + chargeAcKwh * chargeEffectiveBuyC + deltaBattKwh * halfWear + switchCostFor('CHARGE');
           const realStepCost = (loadKwh + chargeAcKwh) * buyC;
           const total = optStepCost + dp[t + 1][j];
           if (total < bestCost) {
@@ -654,7 +672,7 @@ function computePlan() {
             if (exportKwh > slotMaxFeedInKwh + 0.05) continue;
 
             const realStepCost = remainingLoadKwh * buyC - exportKwh * sellC;
-            const optStepCost = realStepCost + dischargedBattKwh * halfWear;
+            const optStepCost = realStepCost + dischargedBattKwh * halfWear + switchCostFor('FEED_IN');
             const total = optStepCost + dp[t + 1][j];
             if (total < bestCost) {
               bestCost = total;
@@ -674,7 +692,7 @@ function computePlan() {
             if (!canSelfConsume) continue;
             if (selfConsumeKwh < 0.15 * slotHours) continue;
             const realStepCost = remainingLoadKwh * buyC;
-            const optStepCost = realStepCost + dischargedBattKwh * halfWear;
+            const optStepCost = realStepCost + dischargedBattKwh * halfWear + switchCostFor('SELF_CONSUME');
             const total = optStepCost + dp[t + 1][j];
             if (total < bestCost) {
               bestCost = total;
