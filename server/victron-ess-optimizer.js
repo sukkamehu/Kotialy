@@ -30,7 +30,7 @@ const DEFAULT_CONFIG = {
   maxChargePowerW: 3700,
   maxDischargePowerW: 4000,
   maxFeedInPowerW: 3500,
-  roundTripEfficiency: 0.85,
+  roundTripEfficiency: 0.80, // Measured 12d MultiPlus-II + LiFePO4 AC->DC->AC efficiency (~79.4%)
   batteryWearCentsKwh: 1.2,
   sellFeeCentsKwh: 0.25,
   minDischargeSpotCents: 5.5, // Minimum VAT-inc spot price (snt/kWh) before discharging battery for self-consumption
