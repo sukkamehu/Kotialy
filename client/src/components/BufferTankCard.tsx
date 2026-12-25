@@ -141,7 +141,6 @@ export function BufferTankCard({ state, onOpenTrend, readOnly = false }: BufferT
   const valveVal = state['main/ThreeWay_Valve_State']?.value;
   const isValveDHW = valveVal === '1';
   const isValveRoom = valveVal === '0';
-  const compressorFreq = numVal(state, 'main/Compressor_Freq');
 
   const { send, pending, error, success } = useCommand();
   const { calcCostPerHour } = useElectricityPrice();
@@ -318,29 +317,6 @@ export function BufferTankCard({ state, onOpenTrend, readOnly = false }: BufferT
         </div>
       </div>
       <div className="card-body">
-        {/* 3-Tieventtiilin virtausbanneri */}
-        {isValveRoom && (
-          <div style={{
-            background: 'rgba(167, 139, 250, 0.1)',
-            border: '1px solid rgba(167, 139, 250, 0.3)',
-            borderRadius: 8,
-            padding: '7px 10px',
-            marginBottom: 14,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            fontSize: 11,
-          }}>
-            <span style={{ color: '#c4b5fd', fontWeight: 600, display: 'flex', alignItems: 'center', gap: 6 }}>
-              <span>🔀</span> 3-Tieventtiili: Lämmityspiiri (Puskurivaraaja)
-            </span>
-            {compressorFreq !== null && compressorFreq > 0 && (
-              <span style={{ color: 'var(--text-secondary)', fontWeight: 600 }}>
-                {Math.round(compressorFreq)} Hz
-              </span>
-            )}
-          </div>
-        )}
         {isValveDHW && (
           <div style={{
             background: 'rgba(255, 255, 255, 0.03)',

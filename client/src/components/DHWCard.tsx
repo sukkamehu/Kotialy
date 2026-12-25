@@ -179,7 +179,6 @@ export function DHWCard({ state, onOpenTrend, readOnly = false }: DHWCardProps) 
   // 3-way valve (PAW-3WYVLV4HW) state
   const valveVal = state['main/ThreeWay_Valve_State']?.value;
   const isValveDHW = valveVal === '1';
-  const compressorFreq = numVal(state, 'main/Compressor_Freq');
 
   const cardBorder = isSterilization
     ? 'rgba(236,72,153,0.6)'
@@ -276,29 +275,6 @@ export function DHWCard({ state, onOpenTrend, readOnly = false }: DHWCardProps) 
         </div>
       </div>
       <div className="card-body">
-        {/* 3-Tieventtiilin aktiivinen latausbanneri */}
-        {isValveDHW && (
-          <div style={{
-            background: 'rgba(16, 185, 129, 0.1)',
-            border: '1px solid rgba(16, 185, 129, 0.3)',
-            borderRadius: 8,
-            padding: '7px 10px',
-            marginBottom: 14,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            fontSize: 11,
-          }}>
-            <span style={{ color: '#34d399', fontWeight: 600, display: 'flex', alignItems: 'center', gap: 6 }}>
-              <span>🔀</span> 3-Tieventtiili: LKV-lataus käynnissä
-            </span>
-            {compressorFreq !== null && compressorFreq > 0 && (
-              <span style={{ color: 'var(--text-secondary)', fontWeight: 600 }}>
-                {Math.round(compressorFreq)} Hz
-              </span>
-            )}
-          </div>
-        )}
         <div style={{ display: 'flex', gap: 20, alignItems: 'center', marginBottom: 16 }}>
           <TankSvg temp={temp} target={target} onOpenTrend={onOpenTrend} />
           <div style={{ flex: 1 }}>
