@@ -155,7 +155,9 @@ class SterilizationService {
    * prefers real lowest total cost (night transfer 3.12 snt/kWh 22–07 vs day 5.20 snt/kWh).
    */
   getTransferPriceModifier() {
-    return (priceEurMwh, ts) => {
+    return (p) => {
+      const priceEurMwh = typeof p === 'object' && p !== null ? Number(p.price) : Number(p);
+      const ts = typeof p === 'object' && p !== null ? p.start_time : Date.now();
       const hour = new Date(ts).getHours();
       const isNight = hour >= 22 || hour < 7;
       return priceEurMwh + (isNight ? 31.2 : 52.0);
