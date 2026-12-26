@@ -208,7 +208,12 @@ class UpstairsPumpDriver {
         antiSeizeActive = true;
         reason = 'Jumiutumissuoja: Päivittäinen huuhteluajo klo 13:00–13:05 (5 min)';
       }
-      // B. Legionella / Sterilization cycle active:
+      // B. Away / Vacation Mode: keep DHW circulation pump OFF to save ~100-200W continuous pipe heat loss
+      else if (settings.away_mode_active || (settings.away_mode_enabled && (!settings.away_mode_until || now < settings.away_mode_until))) {
+        targetState = 'OFF';
+        reason = '🧳 Poissaolotila: LKV-kierto pysäytetty energiansäästön vuoksi (putkihäviöiden esto)';
+      }
+      // C. Legionella / Sterilization cycle active:
       // Pause circulation while tank is heating up (< 58 °C) so pipes don't cool the tank and drag out electric booster runtime.
       // Once tank reaches >= 58 °C (or HOLDING phase), run circulation to sanitize the upstairs loop.
       else if (isSterilizationActive) {

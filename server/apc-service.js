@@ -98,7 +98,30 @@ class ApcService {
   async evaluate() {
     try {
       const now = Date.now();
-      const settings = db.getApcSettings();
+      const rawSettings = db.getApcSettings();
+      // Auto-expire Away Mode once its return timestamp has passed
+      let awayActive = Boolean(rawSettings.away_mode_enabled);
+      if (awayActive && rawSettings.away_mode_until > 0 && now >= rawSettings.away_mode_until) {
+        db.updateApcSetting('away_mode_enabled', '0');
+        db.updateApcSetting('away_mode_until', '0');
+        awayActive = false;
+        db.insertApcLog({
+          action: '🧳 Poissaolotila päättyi automaattisesti',
+          reason: 'Paluuaika saavutettu — palataan normaaleihin lämpötavoitteisiin ja LKV-kiertoon.',
+          directive: 'NORMAL',
+        });
+      }
+      const awayDrop = Number(rawSettings.away_mode_temp_drop_c ?? 2.0);
+      const settings = awayActive
+        ? {
+            ...rawSettings,
+            indoor_target_temp_c: Math.max(17.5, (rawSettings.indoor_target_temp_c ?? 21.3) - awayDrop),
+            indoor_min_temp_c: Math.max(17.0, (rawSettings.indoor_min_temp_c ?? 20.5) - awayDrop),
+            dhw_boost_target_c: rawSettings.dhw_min_c || 44,
+            dhw_normal_target_c: rawSettings.dhw_min_c || 44,
+            away_mode_active: true,
+          }
+        : { ...rawSettings, away_mode_active: false };
       const { bufferTemp, dhwTemp, outsideTemp, compressorFreq, heatpumpState, threeWayValve, alakertaTemp, ylakertaTemp, indoorTemp } = this.getCurrentSensors();
 
       // Get 24-36h window of prices

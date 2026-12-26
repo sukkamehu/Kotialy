@@ -21,6 +21,10 @@ const {
   getSaunaSessions,
   getSaunaStats,
   updateApcSetting,
+  getApcSettings,
+  insertApcLog,
+  getHerrforsReadings,
+  getVictronDailyProfits,
 } = require('../db');
 const notificationService = require('../notification-service');
 const { TOPICS, CHART_TOPICS, enrichState } = require('../topics');
@@ -1989,6 +1993,335 @@ router.get(['/tuya/sauna', '/sauna'], (req, res) => {
     configured: tuyaService.isConfigured(),
     sauna: tuyaService.getSaunaStatus(),
   });
+});
+
+/**
+ * GET /api/billing/month
+ * Current calendar month electricity bill & end-of-month projection (Herrfors + transfer + VAT + battery offset).
+ */
+router.get('/billing/month', (req, res) => {
+  try {
+    const now = new Date();
+    const year = now.getFullYear();
+    const monthIdx = now.getMonth();
+    const monthStart = new Date(year, monthIdx, 1, 0, 0, 0, 0).getTime();
+    const daysInMonth = new Date(year, monthIdx + 1, 0).getDate();
+    const nowMs = Date.now();
+    const costSettings = getCostSettings();
+    const vatMult = 1 + (Number(costSettings.vat_percent) || 25.5) / 100;
+    const marginCents = Number(costSettings.margin_cents_kwh ?? 0.286);
+
+    const readings = getHerrforsReadings(monthStart, nowMs) || [];
+    let totalKwh = 0;
+    let energyCostCents = 0;
+    let transferCostCents = 0;
+    let marketSpotVatSum = 0;
+    let marketHours = 0;
+    let lastReadingMs = monthStart;
+
+    for (const r of readings) {
+      const kwh = Number(r.consumption_kwh || 0);
+      if (!isFinite(kwh) || kwh < 0) continue;
+      if (r.end_time && r.end_time > lastReadingMs) lastReadingMs = r.end_time;
+
+      // Spot VAT-inc from Herrfors reading (already snt/kWh if price_with_vat present, else price * vatMult)
+      let spotVatInc = null;
+      if (r.price_with_vat != null && isFinite(Number(r.price_with_vat))) {
+        spotVatInc = Number(r.price_with_vat);
+      } else if (r.price != null && isFinite(Number(r.price))) {
+        spotVatInc = Number(r.price) * vatMult;
+      }
+      if (spotVatInc === null) {
+        const np = nordpoolClient.getPrices(r.start_time, r.end_time || r.start_time + 3600000);
+        if (np && np.length > 0) {
+          const avgEurMwh = np.reduce((a, p) => a + p.price, 0) / np.length;
+          spotVatInc = (avgEurMwh / 10) * vatMult;
+        } else {
+          spotVatInc = 6.0;
+        }
+      }
+
+      const h = new Date(r.start_time).getHours();
+      const isNight = h >= 22 || h < 7;
+      const transferC =
+        costSettings.transfer_mode === 'day_night'
+          ? isNight
+            ? Number(costSettings.transfer_night_cents_kwh ?? 3.12)
+            : Number(costSettings.transfer_day_cents_kwh ?? 5.11)
+          : Number(costSettings.transfer_cents_kwh ?? 4.5);
+
+      totalKwh += kwh;
+      energyCostCents += kwh * (spotVatInc + marginCents);
+      transferCostCents += kwh * transferC;
+      marketSpotVatSum += spotVatInc;
+      marketHours++;
+    }
+
+    const coveredDays = Math.max(0.5, (lastReadingMs - monthStart) / 86400000);
+    const energyCostEur = energyCostCents / 100;
+    const transferCostEur = transferCostCents / 100;
+    const totalSoFarEur = energyCostEur + transferCostEur;
+    const projectedMonthEur = (totalSoFarEur / coveredDays) * daysInMonth;
+    const projectedMonthKwh = (totalKwh / coveredDays) * daysInMonth;
+
+    const realizedEnergyCents = totalKwh > 0.1 ? energyCostCents / totalKwh : null;
+    const realizedTotalCents = totalKwh > 0.1 ? (energyCostCents + transferCostCents) / totalKwh : null;
+    const marketAvgSpotVatCents = marketHours > 0 ? marketSpotVatSum / marketHours : null;
+    const vsMarketPct =
+      realizedEnergyCents != null && marketAvgSpotVatCents != null && marketAvgSpotVatCents > 0.5
+        ? ((realizedEnergyCents - marketAvgSpotVatCents) / marketAvgSpotVatCents) * 100
+        : null;
+
+    // Month-to-date Victron battery profit
+    const monthPrefix = `${year}-${String(monthIdx + 1).padStart(2, '0')}`;
+    const vicRows = (getVictronDailyProfits(35) || []).filter((r) => String(r.date || '').startsWith(monthPrefix));
+    const batteryNetProfitEur = vicRows.reduce((a, r) => a + (Number(r.net_profit_eur) || 0), 0);
+
+    res.json({
+      ok: true,
+      monthLabel: now.toLocaleDateString('fi-FI', { month: 'long', year: 'numeric' }),
+      daysInMonth,
+      coveredDays: Math.round(coveredDays * 10) / 10,
+      hoursCount: readings.length,
+      totalKwh: Math.round(totalKwh * 10) / 10,
+      energyCostEur: Math.round(energyCostEur * 100) / 100,
+      transferCostEur: Math.round(transferCostEur * 100) / 100,
+      totalSoFarEur: Math.round(totalSoFarEur * 100) / 100,
+      projectedMonthEur: Math.round(projectedMonthEur * 100) / 100,
+      projectedMonthKwh: Math.round(projectedMonthKwh),
+      realizedEnergyCents: realizedEnergyCents != null ? Math.round(realizedEnergyCents * 100) / 100 : null,
+      realizedTotalCents: realizedTotalCents != null ? Math.round(realizedTotalCents * 100) / 100 : null,
+      marketAvgSpotVatCents: marketAvgSpotVatCents != null ? Math.round(marketAvgSpotVatCents * 100) / 100 : null,
+      vsMarketPct: vsMarketPct != null ? Math.round(vsMarketPct * 10) / 10 : null,
+      batteryNetProfitEur: Math.round(batteryNetProfitEur * 100) / 100,
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+/**
+ * GET /api/away & POST /api/away
+ * One-tap Away / Vacation Mode: lowers indoor temp target, drops DHW to min, pauses DHW circ pump, locks Sauna.
+ */
+router.get('/away', (req, res) => {
+  try {
+    const s = getApcSettings();
+    const now = Date.now();
+    const active = Boolean(s.away_mode_enabled) && (!s.away_mode_until || now < s.away_mode_until);
+    res.json({
+      ok: true,
+      active,
+      until: active && s.away_mode_until > 0 ? s.away_mode_until : null,
+      tempDropC: Number(s.away_mode_temp_drop_c ?? 2.0),
+      baseIndoorTargetC: Number(s.indoor_target_temp_c ?? 21.3),
+      effectiveIndoorTargetC: active
+        ? Math.max(17.5, Number(s.indoor_target_temp_c ?? 21.3) - Number(s.away_mode_temp_drop_c ?? 2.0))
+        : Number(s.indoor_target_temp_c ?? 21.3),
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+router.post('/away', requireAdmin, async (req, res) => {
+  try {
+    const { enabled, days, until, tempDropC } = req.body || {};
+    const turnOn = Boolean(enabled);
+    const drop = tempDropC != null && isFinite(Number(tempDropC))
+      ? Math.max(0.5, Math.min(5.0, Number(tempDropC)))
+      : Number(getApcSettings().away_mode_temp_drop_c ?? 2.0);
+
+    if (turnOn) {
+      let untilMs = 0;
+      if (until && Number(until) > Date.now()) {
+        untilMs = Number(until);
+      } else if (days && Number(days) > 0) {
+        untilMs = Date.now() + Number(days) * 86400000;
+      }
+      updateApcSetting('away_mode_enabled', '1');
+      updateApcSetting('away_mode_until', String(untilMs));
+      updateApcSetting('away_mode_temp_drop_c', String(drop));
+
+      const untilTxt = untilMs > 0
+        ? new Date(untilMs).toLocaleDateString('fi-FI', { weekday: 'short', day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' })
+        : 'toistaiseksi';
+      insertApcLog({
+        action: '🧳 Poissaolotila aktivoitu',
+        reason: `Sisälämpö -${drop.toFixed(1)} °C, LKV minimiin (44 °C), LKV-kierto pois, sauna lukittu (${untilTxt}).`,
+        directive: 'SETBACK',
+      });
+    } else {
+      updateApcSetting('away_mode_enabled', '0');
+      updateApcSetting('away_mode_until', '0');
+      insertApcLog({
+        action: '🏠 Poissaolotila sammutettu',
+        reason: 'Palattu normaaleihin lämpötavoitteisiin, LKV-kiertoon ja saunan hallintaan.',
+        directive: 'NORMAL',
+      });
+    }
+
+    // Trigger immediate APC re-evaluation (updates VILP + DHW pump)
+    apcService.evaluate().catch(() => {});
+
+    const s = getApcSettings();
+    const active = Boolean(s.away_mode_enabled) && (!s.away_mode_until || Date.now() < s.away_mode_until);
+    res.json({
+      ok: true,
+      active,
+      until: active && s.away_mode_until > 0 ? s.away_mode_until : null,
+      tempDropC: Number(s.away_mode_temp_drop_c ?? 2.0),
+      baseIndoorTargetC: Number(s.indoor_target_temp_c ?? 21.3),
+      effectiveIndoorTargetC: active
+        ? Math.max(17.5, Number(s.indoor_target_temp_c ?? 21.3) - Number(s.away_mode_temp_drop_c ?? 2.0))
+        : Number(s.indoor_target_temp_c ?? 21.3),
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+/**
+ * GET /api/victron/health
+ * Battery SOH & Capacity Health Tracker from real multi-week charge/discharge telemetry.
+ */
+router.get('/victron/health', (req, res) => {
+  try {
+    const nominalKwh = 32.2;
+    const now = Date.now();
+    const since60d = now - 60 * 86400000;
+
+    // 1. Lifetime cycles & 30d efficiency from victron_daily_profit
+    const allProfits = getVictronDailyProfits(365) || [];
+    const totalCycles = allProfits.reduce((a, r) => a + (Number(r.cycles) || 0), 0);
+    const totalThroughputKwh = allProfits.reduce(
+      (a, r) => a + ((Number(r.charge_dc_kwh) || 0) + (Number(r.discharge_dc_kwh) || 0)) / 2,
+      0
+    );
+    const last30 = allProfits.slice(0, 30);
+    const chAc30 = last30.reduce((a, r) => a + (Number(r.charge_ac_kwh) || 0), 0);
+    const chDc30 = last30.reduce((a, r) => a + (Number(r.charge_dc_kwh) || 0), 0);
+    const disDc30 = last30.reduce((a, r) => a + (Number(r.discharge_dc_kwh) || 0), 0);
+    const disAc30 = last30.reduce((a, r) => a + (Number(r.self_consume_kwh) || 0) + (Number(r.feed_in_kwh) || 0), 0);
+    const chargeEff30 = chAc30 > 1 ? (chDc30 / chAc30) * 100 : null;
+    const dischargeEff30 = disDc30 > 1 ? (disAc30 / disDc30) * 100 : null;
+    const roundTripEff30 = chargeEff30 != null && dischargeEff30 != null ? (chargeEff30 * dischargeEff30) / 100 : null;
+
+    // 2. Measure real capacity (kWh) from contiguous >= 25% SoC charge/discharge swings in last 60d
+    const powerHist = getTopicHistory('victron/battery/power', since60d, now) || [];
+    const socHist = getTopicHistory('victron/battery/soc', since60d, now) || [];
+    const cellHist = getTopicHistory('victron/battery/cell_delta_mv', now - 14 * 86400000, now) || [];
+    const tempHist = getTopicHistory('victron/battery/temperature', now - 14 * 86400000, now) || [];
+
+    // Bucket by 5-minute windows
+    const bucketMs = 5 * 60000;
+    const buckets = new Map();
+    for (const r of powerHist) {
+      const k = Math.floor(r.recorded_at / bucketMs);
+      if (!buckets.has(k)) buckets.set(k, { pSum: 0, pCnt: 0, soc: null });
+      const b = buckets.get(k);
+      b.pSum += Number(r.value);
+      b.pCnt++;
+    }
+    for (const r of socHist) {
+      const k = Math.floor(r.recorded_at / bucketMs);
+      if (!buckets.has(k)) buckets.set(k, { pSum: 0, pCnt: 0, soc: null });
+      buckets.get(k).soc = Number(r.value);
+    }
+
+    const sortedKeys = Array.from(buckets.keys()).sort((a, b) => a - b);
+    const capacitySamples = [];
+    let segDir = 0; // +1 charge, -1 discharge
+    let segStartSoc = null;
+    let segLastSoc = null;
+    let segEnergyKwh = 0;
+    let lastKey = null;
+
+    const flushSeg = () => {
+      if (segDir !== 0 && segStartSoc != null && segLastSoc != null) {
+        const dSoc = Math.abs(segLastSoc - segStartSoc);
+        if (dSoc >= 25 && segEnergyKwh >= 6) {
+          const cap = segEnergyKwh / (dSoc / 100);
+          if (cap >= nominalKwh * 0.7 && cap <= nominalKwh * 1.25) {
+            capacitySamples.push(cap);
+          }
+        }
+      }
+      segDir = 0;
+      segStartSoc = null;
+      segLastSoc = null;
+      segEnergyKwh = 0;
+    };
+
+    for (const k of sortedKeys) {
+      const b = buckets.get(k);
+      if (lastKey !== null && k - lastKey > 2) flushSeg();
+      lastKey = k;
+      const avgP = b.pCnt > 0 ? b.pSum / b.pCnt : 0;
+      const dir = avgP > 400 ? 1 : avgP < -400 ? -1 : 0;
+      if (dir === 0 || (segDir !== 0 && dir !== segDir)) {
+        flushSeg();
+      }
+      if (dir !== 0) {
+        if (segDir === 0) {
+          segDir = dir;
+          segStartSoc = b.soc;
+        }
+        if (b.soc != null) {
+          if (segStartSoc == null) segStartSoc = b.soc;
+          segLastSoc = b.soc;
+        }
+        segEnergyKwh += (Math.abs(avgP) / 1000) * (bucketMs / 3600000);
+      }
+    }
+    flushSeg();
+
+    capacitySamples.sort((a, b) => a - b);
+    const measuredCapacityKwh =
+      capacitySamples.length > 0
+        ? capacitySamples[Math.floor(capacitySamples.length / 2)]
+        : null;
+    const sohPct =
+      measuredCapacityKwh != null
+        ? Math.min(100, Math.max(50, (measuredCapacityKwh / nominalKwh) * 100))
+        : null;
+
+    const cellVals = cellHist.map((r) => Number(r.value)).filter((v) => isFinite(v) && v >= 0 && v < 1000);
+    const avgCellDeltaMv = cellVals.length > 0 ? cellVals.reduce((a, b) => a + b, 0) / cellVals.length : null;
+    const maxCellDeltaMv = cellVals.length > 0 ? Math.max(...cellVals) : null;
+
+    const tempVals = tempHist.map((r) => Number(r.value)).filter((v) => isFinite(v) && v > -30 && v < 80);
+    const avgTempC = tempVals.length > 0 ? tempVals.reduce((a, b) => a + b, 0) / tempVals.length : null;
+    const minTempC = tempVals.length > 0 ? Math.min(...tempVals) : null;
+    const maxTempC = tempVals.length > 0 ? Math.max(...tempVals) : null;
+
+    const ratedCycles = 4000;
+    const avgCyclesPerDay = allProfits.length >= 5 ? totalCycles / allProfits.length : 0.7;
+    const estRemainingYears =
+      avgCyclesPerDay > 0.05 ? Math.min(25, Math.max(0, (ratedCycles - totalCycles) / (avgCyclesPerDay * 365))) : null;
+
+    res.json({
+      ok: true,
+      nominalCapacityKwh: nominalKwh,
+      measuredCapacityKwh: measuredCapacityKwh != null ? Math.round(measuredCapacityKwh * 10) / 10 : null,
+      capacitySamplesCount: capacitySamples.length,
+      sohPct: sohPct != null ? Math.round(sohPct * 10) / 10 : null,
+      totalCycles: Math.round(totalCycles * 10) / 10,
+      ratedCycles,
+      totalThroughputKwh: Math.round(totalThroughputKwh),
+      estRemainingYears: estRemainingYears != null ? Math.round(estRemainingYears * 10) / 10 : null,
+      chargeEff30: chargeEff30 != null ? Math.round(chargeEff30 * 10) / 10 : null,
+      dischargeEff30: dischargeEff30 != null ? Math.round(dischargeEff30 * 10) / 10 : null,
+      roundTripEff30: roundTripEff30 != null ? Math.round(roundTripEff30 * 10) / 10 : null,
+      avgCellDeltaMv: avgCellDeltaMv != null ? Math.round(avgCellDeltaMv) : null,
+      maxCellDeltaMv: maxCellDeltaMv != null ? Math.round(maxCellDeltaMv) : null,
+      avgTempC: avgTempC != null ? Math.round(avgTempC * 10) / 10 : null,
+      minTempC: minTempC != null ? Math.round(minTempC * 10) / 10 : null,
+      maxTempC: maxTempC != null ? Math.round(maxTempC * 10) / 10 : null,
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
 });
 
 /**

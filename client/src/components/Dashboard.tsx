@@ -4,6 +4,8 @@ import type { ZigbeeRegistry } from '../types/zigbee';
 import { StatusBar } from './StatusBar';
 import { CategoryHub, type CategoryId } from './CategoryHub';
 import { SavingsSummaryCard } from './SavingsSummaryCard';
+import { MonthlyBillCard } from './MonthlyBillCard';
+import { AwayModeCard } from './AwayModeCard';
 import { ActivityFeedCard } from './ActivityFeedCard';
 import { HeatingPage } from './HeatingPage';
 import { SaunaPage } from './SaunaPage';
@@ -283,6 +285,8 @@ export function Dashboard({
                 state={state}
                 onSelectCategory={(cat: CategoryId) => handleTabChange(cat)}
               />
+              <AwayModeCard readOnly={readOnly} />
+              <MonthlyBillCard />
               <SavingsSummaryCard />
               <ActivityFeedCard />
             </ErrorBoundary>

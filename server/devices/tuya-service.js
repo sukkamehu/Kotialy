@@ -601,6 +601,15 @@ class TuyaService {
       if (this.isSaunaDoorOpen()) {
         throw new Error('Saunan etäkäynnistys estetty: saunan ovi on auki! Sulje ovi ennen käynnistystä.');
       }
+      // Safety block 3: block remote sauna start while Away / Vacation Mode is active
+      try {
+        const apcCfg = db.getApcSettings ? db.getApcSettings() : null;
+        if (apcCfg?.away_mode_enabled && (!apcCfg.away_mode_until || Date.now() < apcCfg.away_mode_until)) {
+          throw new Error('Saunan etäkäynnistys estetty: Poissaolo- / Lomatila on aktiivinen. Sammuta poissaolotila ensin.');
+        }
+      } catch (e) {
+        if (e.message && e.message.includes('Poissaolo')) throw e;
+      }
     }
 
     // Clamp duration to max 180 minutes (3 hours)
