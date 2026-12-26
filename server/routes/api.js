@@ -2182,6 +2182,102 @@ router.post('/away', requireAdmin, async (req, res) => {
 });
 
 /**
+ * GET /api/victron/phases
+ * 3-phase main fuse load meter (L1/L2/L3 vs 35 A) + today & 7-day peak currents + Storm Watch status.
+ */
+router.get('/victron/phases', (req, res) => {
+  try {
+    const MAX_FUSE_A = 35;
+    const now = Date.now();
+    const startOfToday = new Date();
+    startOfToday.setHours(0, 0, 0, 0);
+    const todayMs = startOfToday.getTime();
+    const since7d = now - 7 * 86400000;
+
+    const fullState = getFullState();
+    const readNum = (topic) => {
+      const v = fullState[topic]?.value;
+      const n = v != null ? parseFloat(v) : null;
+      return n != null && isFinite(n) ? n : null;
+    };
+
+    const buildPhase = (key, label, hasVictron) => {
+      const currA = readNum(`victron/grid/${key}_current`);
+      const powerW = readNum(`victron/grid/${key}_power`);
+      const houseW = readNum(`victron/system/consumption_${key}_power`);
+      const hist = getTopicHistory(`victron/grid/${key}_current`, since7d, now) || [];
+      let peak7dA = null;
+      let peak7dTs = null;
+      let peakTodayA = null;
+      for (const r of hist) {
+        const a = Math.abs(Number(r.value));
+        if (!isFinite(a) || a > 60) continue;
+        if (peak7dA === null || a > peak7dA) {
+          peak7dA = a;
+          peak7dTs = r.recorded_at;
+        }
+        if (r.recorded_at >= todayMs && (peakTodayA === null || a > peakTodayA)) {
+          peakTodayA = a;
+        }
+      }
+      const absCurr = currA != null ? Math.abs(currA) : 0;
+      return {
+        phase: key.toUpperCase(),
+        label,
+        hasVictron,
+        currentA: currA != null ? Math.round(currA * 10) / 10 : null,
+        powerW: powerW != null ? Math.round(powerW) : null,
+        houseConsumptionW: houseW != null ? Math.round(houseW) : null,
+        loadPct: Math.min(100, Math.round((absCurr / MAX_FUSE_A) * 100)),
+        peakTodayA: peakTodayA != null ? Math.round(peakTodayA * 10) / 10 : null,
+        peak7dA: peak7dA != null ? Math.round(peak7dA * 10) / 10 : null,
+        peak7dTs,
+      };
+    };
+
+    const phases = [
+      buildPhase('l1', 'L1 (Victron MultiPlus-II)', true),
+      buildPhase('l2', 'L2 (Talon kuormat)', false),
+      buildPhase('l3', 'L3 (Talon kuormat)', false),
+    ];
+
+    const totalGridW = readNum('victron/grid/power');
+    const totalHouseW = readNum('victron/system/consumption_power');
+    const maxPhaseA = Math.max(...phases.map((p) => Math.abs(p.currentA || 0)));
+
+    // Storm Watch summary from next 24h weather forecast
+    const wxRows = weatherClient.getForecast(now, now + 24 * 3600000) || [];
+    let peakWindMs = 0;
+    let peakWindTime = null;
+    for (const w of wxRows) {
+      if (w.wind_speed != null && w.wind_speed > peakWindMs) {
+        peakWindMs = w.wind_speed;
+        peakWindTime = w.time;
+      }
+    }
+
+    res.json({
+      ok: true,
+      maxFuseA: MAX_FUSE_A,
+      maxConnectionKw: 24.15,
+      totalGridW: totalGridW != null ? Math.round(totalGridW) : null,
+      totalHouseW: totalHouseW != null ? Math.round(totalHouseW) : null,
+      maxPhaseA: Math.round(maxPhaseA * 10) / 10,
+      phases,
+      stormWatch: {
+        active: peakWindMs >= 13.0,
+        thresholdMs: 13.0,
+        peakWindMs: Math.round(peakWindMs * 10) / 10,
+        peakWindTime,
+        reserveSocPct: 75,
+      },
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+/**
  * GET /api/victron/health
  * Battery SOH & Capacity Health Tracker from real multi-week charge/discharge telemetry.
  */

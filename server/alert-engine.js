@@ -63,6 +63,7 @@ class AlertEngine {
       await this.checkDoorAlerts(state, settings);
       await this.checkFreezeAlerts(state, settings);
       await this.checkWatchdog(state, settings);
+      await this.checkStormWatch(settings);
       await this.checkDailyMorningReport(settings);
       await this.checkWeeklyReport(settings);
     } catch (err) {
@@ -603,6 +604,44 @@ class AlertEngine {
     } else {
       this.lowCopStartTime = null;
     }
+  }
+
+  /**
+   * 7d. Storm Watch Push Notification (sustained 10m wind >= 13.0 m/s in next 24h)
+   */
+  async checkStormWatch(settings) {
+    if (settings.watchdog_alerts_enabled === 'false') return;
+    try {
+      const weatherClient = require('./weather-client');
+      const now = Date.now();
+      const rows = weatherClient.getForecast(now, now + 24 * 3600000) || [];
+      let peak = 0;
+      let peakTime = null;
+      for (const w of rows) {
+        if (w.wind_speed != null && w.wind_speed > peak) {
+          peak = w.wind_speed;
+          peakTime = w.time;
+        }
+      }
+      if (peak >= 13.0 && peakTime) {
+        const key = 'storm_watch_alert';
+        if (!this.isCooldown(key, 12 * 60 * 60 * 1000)) {
+          this.setCooldown(key);
+          const peakStr = new Date(peakTime).toLocaleString('fi-FI', {
+            weekday: 'short',
+            hour: '2-digit',
+            minute: '2-digit',
+          });
+          await notificationService.sendNotification({
+            title: `⛈️ Storm Watch: kova tuuli ennustettu (${peak.toFixed(1)} m/s)`,
+            body: `Huipputuuli ${peakStr}. Akuston turvavaraus nostettu ≥ 75 % tasolle sähkökatkojen varalta.`,
+            severity: 'warning',
+            type: 'storm_watch',
+            url: '/#victron',
+          });
+        }
+      }
+    } catch { /* ignore */ }
   }
 
   /**

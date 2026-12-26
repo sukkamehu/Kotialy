@@ -485,7 +485,31 @@ function computePlan() {
   const T = slotsInput.length;
   const capacityKwh = Math.max(5, hw.capacityKwh);
   const effectiveTargetSoc = autoBalance.due ? 100 : cfg.targetChargeSocPct;
-  const minSoc = Math.min(cfg.minSocPct, effectiveTargetSoc - 5);
+
+  // Storm Watch: inspect next 24h MET Norway 10m wind forecast (sustained >= 13.0 m/s ≈ 20+ m/s gusts inland)
+  const STORM_WIND_THRESHOLD_MS = 13.0;
+  const STORM_RESERVE_SOC_PCT = 75;
+  let peakWind24hMs = 0;
+  let peakWind24hTime = null;
+  for (const w of weatherRows) {
+    if (w.time >= now && w.time <= now + 24 * 3600000 && w.wind_speed != null && isFinite(w.wind_speed)) {
+      if (w.wind_speed > peakWind24hMs) {
+        peakWind24hMs = w.wind_speed;
+        peakWind24hTime = w.time;
+      }
+    }
+  }
+  const stormWatch = {
+    enabled: true,
+    active: peakWind24hMs >= STORM_WIND_THRESHOLD_MS,
+    thresholdMs: STORM_WIND_THRESHOLD_MS,
+    peakWindMs: round(peakWind24hMs, 1),
+    peakTime: peakWind24hTime,
+    reserveSocPct: STORM_RESERVE_SOC_PCT,
+  };
+
+  const baseMinSoc = stormWatch.active ? Math.max(cfg.minSocPct, STORM_RESERVE_SOC_PCT) : cfg.minSocPct;
+  const minSoc = Math.min(baseMinSoc, effectiveTargetSoc - 5);
   const maxSoc = Math.max(effectiveTargetSoc, minSoc + 5);
 
   // Discretize SoC in 1% steps (e.g., 15%..95% -> 81 states, ~0.32 kWh precision on 32.2 kWh bank)
@@ -960,6 +984,22 @@ function computePlan() {
     }
   }
 
+  // Storm Watch urgent reserve charging if storm hits within 6h and SoC < reserveSocPct
+  if (
+    stormWatch.active &&
+    !manualOverride.active &&
+    !emergencyLock.active &&
+    batt?.soc != null &&
+    batt.soc < stormWatch.reserveSocPct - 1 &&
+    stormWatch.peakTime != null &&
+    stormWatch.peakTime - now <= 6 * 3600000 &&
+    activeAction !== 'CHARGE'
+  ) {
+    activeAction = 'CHARGE';
+    activePowerW = Math.round(hw.effectiveMaxChargeW);
+    activeReason = `⛈️ Storm Watch: myrsky lähestyy (${stormWatch.peakWindMs} m/s) — ladataan turvavaraus ${stormWatch.reserveSocPct} % asti sähkökatkojen varalta.`;
+  }
+
   // Apply real-time Peak Shaving (fuse/power protection) & Sauna ESS coordination
   const batt = victronStatus?.battery;
   const sys = victronStatus?.system;
@@ -1066,6 +1106,8 @@ function computePlan() {
   const effectiveCfg =
     (manualOverride.active || autoBalance.due) && activeAction === 'CHARGE'
       ? { ...cfg, targetChargeSocPct: 100 }
+      : stormWatch.active
+      ? { ...cfg, minSocPct: Math.max(cfg.minSocPct, stormWatch.reserveSocPct) }
       : cfg;
   const essPayload = buildEssPayloadForAction(activeAction, activePowerW, effectiveCfg, hw);
 
@@ -1088,6 +1130,7 @@ function computePlan() {
     config: cfg,
     hardware: hw,
     autoBalance,
+    stormWatch,
     emergencyLock,
     horizonHours: Math.round(slotsInput.reduce((acc, s) => acc + (s.durationHours || 0.25), 0)),
     resolution: '15m',

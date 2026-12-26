@@ -4,6 +4,7 @@ import { SubTabBar } from './SubTabBar';
 import { VictronEssOptimizerPanel } from './VictronEssOptimizerPanel';
 import { VictronProfitView } from './VictronProfitView';
 import { BatteryHealthCard } from './BatteryHealthCard';
+import { PhaseLoadMeterCard } from './PhaseLoadMeterCard';
 import type { TrendTopicTarget } from './VariableTrendModal';
 
 interface VictronBatteryViewProps {
@@ -1184,6 +1185,7 @@ export const VictronBatteryView: React.FC<VictronBatteryViewProps> = ({
         </div>
       </div>
 
+      <PhaseLoadMeterCard />
       <BatteryHealthCard />
       </>
       )}
