@@ -476,6 +476,7 @@ function computePlan() {
       outdoorTempC,
       weatherSymbol: weather?.symbol || null,
       estimatedLoadKw,
+      fullDurationHours: round(fullDurH, 3),
       durationHours: round(remainingHours, 3),
     };
   });
@@ -512,13 +513,20 @@ function computePlan() {
   const nightBonusCents = cfg.preferNightCharging ? 0.35 : 0;
 
   // Estimate replacement value of stored energy at the end of the horizon (terminal condition).
-  // When tomorrow's night prices are NOT yet published (before ~14:00), horizon slots only contain
-  // daytime prices which would inflate terminal value and block profitable daytime discharging.
-  // Anchor terminal value to actual battery inventory DC cost / prior night tariff in that case!
-  const sortedBuyPrices = [...slotsInput].map((s) => s.buyPriceCents).sort((a, b) => a - b);
-  const cheapCount = Math.max(1, Math.ceil(sortedBuyPrices.length * 0.25));
-  const avgCheapBuyCents =
-    sortedBuyPrices.slice(0, cheapCount).reduce((a, b) => a + b, 0) / cheapCount;
+  // Weight by slot durationHours so 15-min official slots and 1-hour wind forecast slots contribute equally per hour.
+  const totalHorizonH = slotsInput.reduce((acc, s) => acc + (s.fullDurationHours || s.durationHours || 0.25), 0);
+  const cheapTargetH = Math.max(1, totalHorizonH * 0.25);
+  const sortedByBuy = [...slotsInput].sort((a, b) => a.buyPriceCents - b.buyPriceCents);
+  let cheapAccH = 0;
+  let cheapWeightedSum = 0;
+  for (const s of sortedByBuy) {
+    const dur = s.fullDurationHours || s.durationHours || 0.25;
+    const take = Math.min(dur, cheapTargetH - cheapAccH);
+    if (take <= 0) break;
+    cheapWeightedSum += s.buyPriceCents * take;
+    cheapAccH += take;
+  }
+  const avgCheapBuyCents = cheapAccH > 0 ? cheapWeightedSum / cheapAccH : sortedByBuy[0].buyPriceCents;
   let terminalEnergyValueCents = avgCheapBuyCents / etaCh + halfWear;
 
   if (!hasTomorrowPrices) {
@@ -557,27 +565,42 @@ function computePlan() {
     }
   }
 
-  // dp[t][i] = minimum net cost (cents) from hour t to T starting at socGrid[i]
-  const dp = Array.from({ length: T + 1 }, () => new Float64Array(S).fill(Infinity));
-  const choice = Array.from({ length: T }, () => new Array(S).fill(null));
+  // True 2D Backward DP: state = (socIdx, prevActIdx)
+  // Using exact 2D state eliminates 1D switch-penalty domino-backpropagation (where a 1D heuristic
+  // artificially subsidizes starting CHARGE earlier in expensive slots), while preserving true
+  // anti-chatter hysteresis against splitting a block into tiny 15-min fragments.
+  const ACT_HOLD = 0;
+  const ACT_CHARGE = 1;
+  const ACT_SELF = 2;
+  const ACT_FEED = 3;
+  const A = 4;
+  const ACT_TO_IDX = { HOLD: ACT_HOLD, CHARGE: ACT_CHARGE, SELF_CONSUME: ACT_SELF, FEED_IN: ACT_FEED };
+
+  // dp[t][i * A + prevAct] = minimum net cost (cents) from slot t to T starting at socGrid[i] with incoming action prevAct
+  const dp = Array.from({ length: T + 1 }, () => new Float64Array(S * A).fill(Infinity));
+  const choice = Array.from({ length: T }, () => new Array(S * A).fill(null));
 
   // Base case at t = T: reward remaining stored energy above minSoc
   for (let i = 0; i < S; i++) {
     const storedAboveMinKwh = (socGrid[i] - minSoc) * kwhPerSocPct;
-    dp[T][i] = -storedAboveMinKwh * terminalEnergyValueCents;
+    const termVal = -storedAboveMinKwh * terminalEnergyValueCents;
+    const base = i * A;
+    for (let a = 0; a < A; a++) {
+      dp[T][base + a] = termVal;
+    }
   }
 
-  // Anti-chatter mode-switching hysteresis for 15-min slots (~1.2 cents per mode switch ≈ 1.5 snt/kWh threshold)
-  // Prevents tiny 0.2-1.5 snt/kWh quarter-to-quarter noise from causing CHARGE->HOLD->CHARGE or isolated 15m blips,
-  // while still reacting immediately to genuine >= 2-3 snt/kWh intra-hour price jumps.
+  // Uniform mode-switching hysteresis across ALL slots (15m official AND 1h forecast) so 1h forecast
+  // slots never gain an artificial advantage over cheaper 15m official Nord Pool slots.
   const prevLiveAction = lastPlan?.currentDirective?.action || null;
   const SWITCH_PENALTY_CENTS = 1.2;
 
   // Backward induction: t = T - 1 down to 0
   for (let t = T - 1; t >= 0; t--) {
     const slot = slotsInput[t];
-    const slotHours = slot.durationHours || 1.0;
-    const isQuarterSlot = slotHours <= 0.35;
+    // Use fullDurationHours (0.25h for 15m slot) for DP feasibility & cost so slot 0 doesn't
+    // artificially cut off charging during the last 5 minutes (:10-:15) when 1% SoC > remaining time.
+    const slotHours = slot.fullDurationHours || slot.durationHours || 1.0;
     const loadKwh = slot.estimatedLoadKw * slotHours;
     const slotMaxChargeDcKwh = sustainedMaxChargeDcKw * slotHours;
     const slotMaxChargeAcKwh = maxChargeKw * 1.15 * slotHours;
@@ -594,59 +617,55 @@ function computePlan() {
 
     // Subtle preference for charging during night window (tie-breaker on top of night transfer savings)
     const chargeEffectiveBuyC = slot.isNight ? buyC - nightBonusCents : buyC;
+    const dpNext = dp[t + 1];
+    const dpCurr = dp[t];
+    const choiceCurr = choice[t];
 
     for (let i = 0; i < S; i++) {
       const socStart = socGrid[i];
-      let bestCost = Infinity;
-      let bestMove = null;
+
+      // Find the best transition for each of the 4 action types independently of prevAct (O(S) per i)
+      const bestCostByAct = [Infinity, Infinity, Infinity, Infinity];
+      const bestMoveByAct = [null, null, null, null];
 
       for (let j = 0; j < S; j++) {
         const socEnd = socGrid[j];
         const deltaSoc = socEnd - socStart;
         const deltaBattKwh = deltaSoc * kwhPerSocPct; // >0 charging, <0 discharging
-        const nextAction = t + 1 < T ? choice[t + 1][j]?.action || null : null;
-        const switchCostFor = (act) => {
-          let pen = 0;
-          if (isQuarterSlot && nextAction && act !== nextAction) {
-            pen += SWITCH_PENALTY_CENTS;
-          }
-          if (t === 0 && prevLiveAction && act !== prevLiveAction) {
-            pen += SWITCH_PENALTY_CENTS;
-          }
-          return pen;
-        };
+        const nextBase = j * A;
 
         if (deltaSoc === 0) {
           // Action: HOLD (house runs from grid, battery rests)
-          const stepCost = loadKwh * buyC + switchCostFor('HOLD');
-          const total = stepCost + dp[t + 1][j];
-          if (total < bestCost) {
-            bestCost = total;
-            bestMove = {
+          const realStepCost = loadKwh * buyC;
+          const total = realStepCost + dpNext[nextBase + ACT_HOLD];
+          if (total < bestCostByAct[ACT_HOLD]) {
+            bestCostByAct[ACT_HOLD] = total;
+            bestMoveByAct[ACT_HOLD] = {
               nextIdx: j,
+              actIdx: ACT_HOLD,
               action: 'HOLD',
               battDeltaKwh: 0,
               gridChargeKwh: 0,
               selfConsumeKwh: 0,
               feedInKwh: 0,
               plannedPowerW: 0,
-              realCostCents: loadKwh * buyC,
+              realCostCents: realStepCost,
             };
           }
         } else if (deltaSoc > 0) {
-          // Action: CHARGE from grid (bounded by realistic sustained multi-hour DC charge rate × remaining slot hours)
+          // Action: CHARGE from grid (bounded by realistic sustained multi-hour DC charge rate × slot hours)
           if (deltaBattKwh > slotMaxChargeDcKwh + 0.05) continue;
           const chargeAcKwh = deltaBattKwh / etaCh;
           if (chargeAcKwh > slotMaxChargeAcKwh + 0.05) continue;
 
-          // Objective includes real cost + wear + gentle night tie-breaker + anti-chatter switching hysteresis
-          const optStepCost = loadKwh * buyC + chargeAcKwh * chargeEffectiveBuyC + deltaBattKwh * halfWear + switchCostFor('CHARGE');
+          const optStepCost = loadKwh * buyC + chargeAcKwh * chargeEffectiveBuyC + deltaBattKwh * halfWear;
           const realStepCost = (loadKwh + chargeAcKwh) * buyC;
-          const total = optStepCost + dp[t + 1][j];
-          if (total < bestCost) {
-            bestCost = total;
-            bestMove = {
+          const total = optStepCost + dpNext[nextBase + ACT_CHARGE];
+          if (total < bestCostByAct[ACT_CHARGE]) {
+            bestCostByAct[ACT_CHARGE] = total;
+            bestMoveByAct[ACT_CHARGE] = {
               nextIdx: j,
+              actIdx: ACT_CHARGE,
               action: 'CHARGE',
               battDeltaKwh: deltaBattKwh,
               gridChargeKwh: chargeAcKwh,
@@ -672,12 +691,13 @@ function computePlan() {
             if (exportKwh > slotMaxFeedInKwh + 0.05) continue;
 
             const realStepCost = remainingLoadKwh * buyC - exportKwh * sellC;
-            const optStepCost = realStepCost + dischargedBattKwh * halfWear + switchCostFor('FEED_IN');
-            const total = optStepCost + dp[t + 1][j];
-            if (total < bestCost) {
-              bestCost = total;
-              bestMove = {
+            const optStepCost = realStepCost + dischargedBattKwh * halfWear;
+            const total = optStepCost + dpNext[nextBase + ACT_FEED];
+            if (total < bestCostByAct[ACT_FEED]) {
+              bestCostByAct[ACT_FEED] = total;
+              bestMoveByAct[ACT_FEED] = {
                 nextIdx: j,
+                actIdx: ACT_FEED,
                 action: 'FEED_IN',
                 battDeltaKwh: deltaBattKwh,
                 gridChargeKwh: 0,
@@ -692,12 +712,13 @@ function computePlan() {
             if (!canSelfConsume) continue;
             if (selfConsumeKwh < 0.15 * slotHours) continue;
             const realStepCost = remainingLoadKwh * buyC;
-            const optStepCost = realStepCost + dischargedBattKwh * halfWear + switchCostFor('SELF_CONSUME');
-            const total = optStepCost + dp[t + 1][j];
-            if (total < bestCost) {
-              bestCost = total;
-              bestMove = {
+            const optStepCost = realStepCost + dischargedBattKwh * halfWear;
+            const total = optStepCost + dpNext[nextBase + ACT_SELF];
+            if (total < bestCostByAct[ACT_SELF]) {
+              bestCostByAct[ACT_SELF] = total;
+              bestMoveByAct[ACT_SELF] = {
                 nextIdx: j,
+                actIdx: ACT_SELF,
                 action: 'SELF_CONSUME',
                 battDeltaKwh: deltaBattKwh,
                 gridChargeKwh: 0,
@@ -711,8 +732,23 @@ function computePlan() {
         }
       }
 
-      dp[t][i] = bestCost;
-      choice[t][i] = bestMove;
+      // Combine with exact incoming-action switch penalty for each prevAct in [0..3]
+      const currBase = i * A;
+      for (let prevAct = 0; prevAct < A; prevAct++) {
+        let bestTotal = Infinity;
+        let bestMove = null;
+        for (let actIdx = 0; actIdx < A; actIdx++) {
+          const c = bestCostByAct[actIdx];
+          if (c === Infinity) continue;
+          const total = c + (actIdx !== prevAct ? SWITCH_PENALTY_CENTS : 0);
+          if (total < bestTotal) {
+            bestTotal = total;
+            bestMove = bestMoveByAct[actIdx];
+          }
+        }
+        dpCurr[currBase + prevAct] = bestTotal;
+        choiceCurr[currBase + prevAct] = bestMove;
+      }
     }
   }
 
@@ -727,6 +763,7 @@ function computePlan() {
       curIdx = i;
     }
   }
+  let curActIdx = prevLiveAction && ACT_TO_IDX[prevLiveAction] !== undefined ? ACT_TO_IDX[prevLiveAction] : ACT_HOLD;
 
   let totalChargeKwh = 0;
   let totalSelfConsumeKwh = 0;
@@ -744,20 +781,21 @@ function computePlan() {
   const planSlots = [];
   for (let t = 0; t < T; t++) {
     const slot = slotsInput[t];
-    const move = choice[t][curIdx] || {
+    const move = choice[t][curIdx * A + curActIdx] || {
       nextIdx: curIdx,
+      actIdx: ACT_HOLD,
       action: 'HOLD',
       battDeltaKwh: 0,
       gridChargeKwh: 0,
       selfConsumeKwh: 0,
       feedInKwh: 0,
       plannedPowerW: 0,
-      realCostCents: slot.estimatedLoadKw * slot.buyPriceCents,
+      realCostCents: slot.estimatedLoadKw * (slot.fullDurationHours || slot.durationHours || 1.0) * slot.buyPriceCents,
     };
 
     const socStart = t === 0 ? round(hw.currentSoc, 1) : socGrid[curIdx];
     const socEnd = socGrid[move.nextIdx];
-    const slotDurH = slot.durationHours || 1.0;
+    const slotDurH = slot.fullDurationHours || slot.durationHours || 1.0;
     const baseSlotCostCents = slot.estimatedLoadKw * slotDurH * slot.buyPriceCents;
 
     baselineCostCents += baseSlotCostCents;
@@ -831,6 +869,7 @@ function computePlan() {
     });
 
     curIdx = move.nextIdx;
+    curActIdx = move.actIdx !== undefined ? move.actIdx : ACT_HOLD;
   }
 
   // Adjust net savings for battery SoC delta between start and end of horizon
@@ -905,13 +944,13 @@ function computePlan() {
     });
     activeReason = `Manuaalinen pikapakotus: ${ACTION_META[activeAction].label} (jäljellä ~${manualOverride.remainingMin} min · klo ${untilStr} asti)`;
   } else if (autoBalance.due) {
-    const dpReachesFull = planSlots.slice(0, 24).some((s) => s.socEnd >= 100);
+    const next24h = planSlots.filter((s) => s.startTime < now + 24 * 3600000);
+    const dpReachesFull = next24h.some((s) => s.socEnd >= 100);
     if (activeAction === 'CHARGE') {
       activeReason = `${activeReason} (sis. 100 % BMS-balansointi)`;
-    } else if (!dpReachesFull) {
-      const next24 = planSlots.slice(0, Math.min(24, planSlots.length));
-      const sorted24 = [...next24].map((s) => s.buyPriceCents).sort((a, b) => a - b);
-      const cheapThreshold = sorted24[Math.min(1, sorted24.length - 1)];
+    } else if (!dpReachesFull && next24h.length > 0) {
+      const sorted24 = [...next24h].map((s) => s.buyPriceCents).sort((a, b) => a - b);
+      const cheapThreshold = sorted24[Math.min(3, sorted24.length - 1)];
       if (firstSlot.buyPriceCents <= cheapThreshold + 0.05) {
         activeAction = 'CHARGE';
         activePowerW = Math.round(Math.min(hw.effectiveMaxChargeW, 3000));
