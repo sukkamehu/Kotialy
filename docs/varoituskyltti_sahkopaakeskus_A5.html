@@ -1,0 +1,338 @@
+<!DOCTYPE html>
+<html lang="fi">
+<head>
+  <meta charset="UTF-8" />
+  <title>Varoituskyltit — Sähköpääkeskus (AC) &amp; Akkuvarasto (DC) · 2 × A5</title>
+  <style>
+    @page {
+      size: A4 portrait;
+      margin: 0;
+    }
+    * {
+      box-sizing: border-box;
+      -webkit-print-color-adjust: exact !important;
+      print-color-adjust: exact !important;
+    }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 210mm;
+      height: 297mm;
+      background: #ffffff;
+      font-family: -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
+      color: #111111;
+    }
+    .sheet {
+      width: 210mm;
+      height: 297mm;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      padding: 6mm 7mm;
+    }
+    .cut-line {
+      width: 100%;
+      border-top: 0.4mm dashed #888888;
+      position: relative;
+      height: 0;
+      margin: 0;
+    }
+    .cut-line::after {
+      content: "✂  LEIKKAA TÄSTÄ (2 × A5 · 210 × 148 mm)";
+      position: absolute;
+      top: -2.4mm;
+      left: 50%;
+      transform: translateX(-50%);
+      background: #ffffff;
+      padding: 0 3mm;
+      font-size: 7pt;
+      font-weight: 700;
+      letter-spacing: 0.4px;
+      color: #666666;
+    }
+    .sign {
+      width: 196mm;
+      height: 136mm;
+      border: 2.6mm solid #111111;
+      border-radius: 3mm;
+      background: #FFD200;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    .sign-header {
+      background: #111111;
+      color: #FFD200;
+      padding: 3.2mm 4.5mm;
+      display: flex;
+      align-items: center;
+      gap: 4mm;
+    }
+    .sign-header.dc-header {
+      background: #B91C1C;
+      color: #FFFFFF;
+    }
+    .sign-header-text {
+      flex: 1;
+    }
+    .sign-kicker {
+      font-size: 8.5pt;
+      font-weight: 800;
+      letter-spacing: 1.2px;
+      text-transform: uppercase;
+      opacity: 0.92;
+    }
+    .sign-title {
+      font-size: 16.5pt;
+      font-weight: 900;
+      letter-spacing: 0.4px;
+      line-height: 1.1;
+      margin-top: 0.6mm;
+    }
+    .std-badge {
+      font-size: 7.5pt;
+      font-weight: 800;
+      padding: 1.2mm 2.4mm;
+      border: 0.5mm solid currentColor;
+      border-radius: 1.2mm;
+      white-space: nowrap;
+      letter-spacing: 0.4px;
+    }
+    .sign-body {
+      flex: 1;
+      padding: 3.5mm 4.5mm 3mm 4.5mm;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 2.4mm;
+    }
+    .alert-strip {
+      background: #FFFFFF;
+      border: 0.8mm solid #111111;
+      border-left: 3mm solid #DC2626;
+      border-radius: 1.5mm;
+      padding: 2.2mm 3.2mm;
+      font-size: 9.8pt;
+      font-weight: 800;
+      line-height: 1.28;
+      color: #111111;
+    }
+    .two-col {
+      display: grid;
+      grid-template-columns: 1.15fr 0.85fr;
+      gap: 3.2mm;
+      flex: 1;
+    }
+    .panel {
+      background: #FFFFFF;
+      border: 0.6mm solid #111111;
+      border-radius: 1.5mm;
+      padding: 2.5mm 3.2mm;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+    .panel-title {
+      font-size: 8.8pt;
+      font-weight: 900;
+      text-transform: uppercase;
+      letter-spacing: 0.4px;
+      border-bottom: 0.5mm solid #111111;
+      padding-bottom: 1mm;
+      margin-bottom: 1.8mm;
+      color: #111111;
+    }
+    .loc-row {
+      margin-bottom: 3.2mm;
+      font-size: 8.8pt;
+      line-height: 1.35;
+    }
+    .loc-row:last-child {
+      margin-bottom: 0;
+    }
+    .loc-label {
+      font-weight: 800;
+      display: block;
+      margin-bottom: 0.6mm;
+    }
+    .fill-line {
+      display: inline-block;
+      border-bottom: 0.45mm solid #333333;
+      min-width: 46mm;
+      height: 5.5mm;
+      vertical-align: bottom;
+    }
+    .fill-line.short {
+      min-width: 14mm;
+    }
+    .fill-line.wide {
+      width: 100%;
+    }
+    .steps {
+      margin: 0;
+      padding-left: 4.5mm;
+      font-size: 8.9pt;
+      line-height: 1.42;
+      font-weight: 600;
+    }
+    .steps li {
+      margin-bottom: 2.4mm;
+    }
+    .steps li:last-child {
+      margin-bottom: 0;
+    }
+    .steps strong {
+      font-weight: 900;
+    }
+    .spec-footer {
+      background: #111111;
+      color: #FFFFFF;
+      padding: 1.8mm 4.5mm;
+      font-size: 7.8pt;
+      font-weight: 700;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      letter-spacing: 0.2px;
+    }
+    .spec-footer span.hl {
+      color: #FFD200;
+    }
+  </style>
+</head>
+<body>
+  <div class="sheet">
+
+    <!-- ═══════════════════════════════════════════════════════════════════ -->
+    <!-- SIGN 1 (TOP A5): AC-PUOLI — SÄHKÖPÄÄKESKUKSEEN (SFS 6000)           -->
+    <!-- ═══════════════════════════════════════════════════════════════════ -->
+    <section class="sign">
+      <div class="sign-header">
+        <!-- ISO 7010 W012 High Voltage / Electricity Warning Triangle -->
+        <svg width="46" height="42" viewBox="0 0 110 96" aria-hidden="true">
+          <path d="M55 4 L105 90 Q107 93 103 93 L7 93 Q3 93 5 90 Z" fill="#FFD200" stroke="#FFD200" stroke-width="2" />
+          <path d="M55 9 L99 87 L11 87 Z" fill="#FFD200" stroke="#111111" stroke-width="6.5" stroke-linejoin="round" />
+          <polygon points="59,28 41,58 53,58 47,79 70,48 57,48" fill="#111111" />
+        </svg>
+        <div class="sign-header-text">
+          <div class="sign-kicker">VAROITUS · KAKSOISSYÖTTÖ · AC-PUOLI (SÄHKÖPÄÄKESKUS)</div>
+          <div class="sign-title">AKKUVARASTO &amp; INVERTTERI</div>
+        </div>
+        <div class="std-badge">SFS 6000 · ISO 7010</div>
+      </div>
+
+      <div class="sign-body">
+        <div class="alert-strip">
+          HUOMIO! Rakennuksessa on sähköverkkoon kytketty akkuvarasto (48 V DC / 32,2 kWh).
+          Keskus ja piirit voivat olla jännitteisiä (230 / 400 V AC) myös pääkytkimen avaamisen jälkeen!
+        </div>
+
+        <div class="two-col">
+          <div class="panel">
+            <div>
+              <div class="panel-title">Pääkatkaisijoiden &amp; erottimien sijainnit</div>
+              <div class="loc-row">
+                <span class="loc-label">1. Verkon pääkytkin (3 × 35 A AC):</span>
+                Tässä sähköpääkeskuksessa
+              </div>
+              <div class="loc-row">
+                <span class="loc-label">2. Invertterin AC-turvakytkin / syöttöryhmä:</span>
+                Sijainti: <span class="fill-line"></span>&nbsp;Ryhmä: <span class="fill-line short"></span>
+              </div>
+              <div class="loc-row">
+                <span class="loc-label">3. Akuston DC-pääkatkaisija &amp; akkutila:</span>
+                Sijainti: <span class="fill-line" style="min-width: 74mm;"></span>
+              </div>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div>
+              <div class="panel-title">Jännitteettömäksi tekeminen</div>
+              <ol class="steps">
+                <li>Avaa sähköpääkeskuksen <strong>pääkytkin (0 / OFF)</strong>.</li>
+                <li>Avaa invertterin <strong>AC-turvakytkin / ryhmä (0)</strong>.</li>
+                <li>Avaa akuston <strong>DC-pääkatkaisija (0 / OFF)</strong>.</li>
+                <li><strong>Varmista jännitteettömyys mittaamalla</strong> (SFS 6002) ennen työn aloittamista.</li>
+              </ol>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="spec-footer">
+        <span><span class="hl">LIITTYMÄ:</span> 3 × 35 A · 400 V TN-C-S</span>
+        <span><span class="hl">INVERTTERI:</span> Victron MultiPlus-II 48/5000 (L1)</span>
+        <span><span class="hl">AKUSTO:</span> LiFePO4 48 V · 32,2 kWh</span>
+      </div>
+    </section>
+
+    <div class="cut-line"></div>
+
+    <!-- ═══════════════════════════════════════════════════════════════════ -->
+    <!-- SIGN 2 (BOTTOM A5): DC-PUOLI — AKKUVARASTO & DC-PÄÄKATKAISIJA       -->
+    <!-- ═══════════════════════════════════════════════════════════════════ -->
+    <section class="sign">
+      <div class="sign-header dc-header">
+        <!-- ISO 7010 W012 Warning Triangle -->
+        <svg width="46" height="42" viewBox="0 0 110 96" aria-hidden="true">
+          <path d="M55 4 L105 90 Q107 93 103 93 L7 93 Q3 93 5 90 Z" fill="#FFD200" stroke="#FFD200" stroke-width="2" />
+          <path d="M55 9 L99 87 L11 87 Z" fill="#FFD200" stroke="#111111" stroke-width="6.5" stroke-linejoin="round" />
+          <polygon points="59,28 41,58 53,58 47,79 70,48 57,48" fill="#111111" />
+        </svg>
+        <div class="sign-header-text">
+          <div class="sign-kicker">VAROITUS · TASAJÄNNITE · DC-PUOLI &amp; PELASTUSLAITOS</div>
+          <div class="sign-title">AKKUVARASTO 48 V DC (LiFePO4)</div>
+        </div>
+        <div class="std-badge">SFS 6000 · ISO 7010</div>
+      </div>
+
+      <div class="sign-body">
+        <div class="alert-strip">
+          PYSYVÄ TASAJÄNNITE (48–56 V DC) JA SUURI OIKOSULKUVIRTA!
+          Akusto ja DC-kaapelit ovat jännitteisiä myös silloin, kun AC-sähköverkko on katkaistu.
+        </div>
+
+        <div class="two-col">
+          <div class="panel">
+            <div>
+              <div class="panel-title">DC-erotin &amp; järjestelmän sijainti</div>
+              <div class="loc-row">
+                <span class="loc-label">DC-pääkatkaisijan sijainti:</span>
+                <span class="fill-line wide"></span>
+              </div>
+              <div class="loc-row">
+                <span class="loc-label">Sähköpääkeskuksen (AC-pääkytkin) sijainti:</span>
+                <span class="fill-line wide"></span>
+              </div>
+              <div class="loc-row">
+                <span class="loc-label">Akkukemia &amp; nimellisenergia:</span>
+                LiFePO4 (litiumrautafosfaatti) · 48 V DC · 32,2 kWh
+              </div>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div>
+              <div class="panel-title">Hätä- ja huolto-ohje</div>
+              <ol class="steps">
+                <li>Katkaise ensin <strong>AC-syöttö</strong> (turvakytkin / pääkytkin <strong>0</strong>).</li>
+                <li>Käännä akuston <strong>DC-pääkatkaisija (0 / OFF)</strong> ja sammuta BMS-yksiköt.</li>
+                <li>Älä koske napoihin — käytä eristettyjä työkaluja.</li>
+                <li><strong>Tulipalo:</strong> Ilmoita pelastuslaitokselle LiFePO4-akustosta. Jäähdytys runsaalla vedellä / CO₂.</li>
+              </ol>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="spec-footer">
+        <span><span class="hl">JÄNNITE:</span> 48 V DC (max 58 V DC)</span>
+        <span><span class="hl">ENERGIA:</span> 32,2 kWh LiFePO4</span>
+        <span><span class="hl">HÄTÄNUMERO:</span> 112</span>
+      </div>
+    </section>
+
+  </div>
+</body>
+</html>
