@@ -6,7 +6,11 @@ class AlertEngine {
   constructor() {
     this.cooldowns = new Map(); // key -> lastSentTimestamp
     this.dhwHeaterStartTime = null;
+    this.lowCopStartTime = null;
+    this.highCellDeltaCount = 0;
+    this.startedAt = Date.now();
     this.lastDailyReportDate = null;
+    this.lastWeeklyReportDate = null;
     this.doorStates = new Map(); // topic -> boolean
     this.doorOpenTimes = new Map(); // topic -> timestamp
     this.applianceStates = new Map(); // deviceId -> { status, startedAt, lastActiveAt, lowPowerStartedAt, peakPowerW, startEnergyKwh }
@@ -58,7 +62,9 @@ class AlertEngine {
       await this.checkApplianceFinished(state, settings);
       await this.checkDoorAlerts(state, settings);
       await this.checkFreezeAlerts(state, settings);
+      await this.checkWatchdog(state, settings);
       await this.checkDailyMorningReport(settings);
+      await this.checkWeeklyReport(settings);
     } catch (err) {
       console.error('[AlertEngine] Evaluation error:', err.message);
     }
@@ -449,13 +455,13 @@ class AlertEngine {
   }
 
   /**
-   * 6. Technical Room / Indoor Freeze Protection
+   * 6. Technical Room, Storage & Garage Freeze Protection
    */
   async checkFreezeAlerts(state, settings) {
     if (settings.freeze_alerts_enabled === 'false') return;
 
     const tekTilaTemp = parseFloat(state['tuya/tekninen_tila/temperature']?.value || '20');
-    if (tekTilaTemp < 10) {
+    if (isFinite(tekTilaTemp) && tekTilaTemp < 10) {
       const key = 'freeze_tekninen_tila';
       if (!this.isCooldown(key, 6 * 60 * 60 * 1000)) {
         this.setCooldown(key);
@@ -467,6 +473,179 @@ class AlertEngine {
           url: '/',
         });
       }
+    }
+
+    // Storage & garage freeze protection (< +2.0 °C)
+    const storageSpaces = [
+      { id: 'pikkuvarasto', label: 'Pikkuvarasto', topics: ['zigbee/Pikkuvarasto/temperature', 'tuya/pikkuvarasto/temperature'], minC: 2.0 },
+      { id: 'isovarasto', label: 'Isovarasto', topics: ['zigbee/Isovarasto/temperature', 'tuya/isovarasto/temperature'], minC: 2.0 },
+      { id: 'autotalli', label: 'Autotalli', topics: ['zigbee/Autotalli/temperature', 'tuya/autotalli/temperature'], minC: 2.0 },
+    ];
+    const now = Date.now();
+    for (const sp of storageSpaces) {
+      let item = null;
+      for (const t of sp.topics) {
+        if (state[t] && state[t].value != null && now - (state[t].updated_at || 0) < 3 * 3600 * 1000) {
+          item = state[t];
+          break;
+        }
+      }
+      if (!item) continue;
+      const temp = parseFloat(item.value);
+      if (isFinite(temp) && temp < sp.minC) {
+        const key = `freeze_${sp.id}`;
+        if (!this.isCooldown(key, 6 * 60 * 60 * 1000)) {
+          this.setCooldown(key);
+          await notificationService.sendNotification({
+            title: `❄️ Pakkasvaroitus: ${sp.label} (${temp.toFixed(1)} °C)`,
+            body: `${sp.label} on pudonnut alle +${sp.minC.toFixed(0)} °C rajan (${temp.toFixed(1)} °C). Tarkista pakkassuojaus!`,
+            severity: temp <= 0 ? 'critical' : 'warning',
+            type: 'freeze',
+            url: '/#temperatures',
+          });
+        }
+      }
+    }
+  }
+
+  /**
+   * 7. System Watchdog (stale telemetry, LiFePO4 cell balance & temp, VILP low-COP anomaly)
+   */
+  async checkWatchdog(state, settings) {
+    if (settings.watchdog_alerts_enabled === 'false') return;
+    const now = Date.now();
+    // 10-min grace period after container startup
+    if (now - this.startedAt < 10 * 60 * 1000) return;
+
+    // 7a. Stale telemetry watchdog (> 45 min silence)
+    const staleChecks = [
+      { id: 'heishamon', label: 'Panasonic VILP (HeishaMon)', topic: 'main/Outside_Temp', maxAgeMs: 45 * 60 * 1000 },
+      { id: 'victron', label: 'Victron Akusto (Venus OS)', topic: 'victron/battery/soc', maxAgeMs: 45 * 60 * 1000 },
+    ];
+    for (const chk of staleChecks) {
+      const entry = state[chk.topic];
+      if (entry && entry.updated_at && now - entry.updated_at > chk.maxAgeMs) {
+        const mins = Math.round((now - entry.updated_at) / 60000);
+        const key = `watchdog_stale_${chk.id}`;
+        if (!this.isCooldown(key, 4 * 60 * 60 * 1000)) {
+          this.setCooldown(key);
+          await notificationService.sendNotification({
+            title: `📡 Yhteysvahti: ${chk.label} hiljentynyt`,
+            body: `Ei uutta dataa ${mins} minuuttiin. Tarkista laitteen tai verkon yhteys.`,
+            severity: 'warning',
+            type: 'watchdog',
+            url: '/#technical',
+          });
+        }
+      }
+    }
+
+    // 7b. LiFePO4 battery cell balance (> 60 mV) & low temperature (< 5 °C)
+    const cellDelta = parseFloat(state['victron/battery/cell_delta_mv']?.value);
+    if (isFinite(cellDelta) && cellDelta >= 60) {
+      this.highCellDeltaCount++;
+      if (this.highCellDeltaCount >= 3) {
+        const key = 'watchdog_cell_delta';
+        if (!this.isCooldown(key, 12 * 60 * 60 * 1000)) {
+          this.setCooldown(key);
+          await notificationService.sendNotification({
+            title: `🔋 Akun kennoero koholla (${Math.round(cellDelta)} mV)`,
+            body: `LiFePO4-kennojen välinen jännite-ero on ${Math.round(cellDelta)} mV (> 60 mV). Suositellaan täyttä 100 % balansointilatausta.`,
+            severity: 'warning',
+            type: 'watchdog',
+            url: '/#victron',
+          });
+        }
+      }
+    } else {
+      this.highCellDeltaCount = 0;
+    }
+
+    const battTemp = parseFloat(state['victron/battery/temperature']?.value);
+    if (isFinite(battTemp) && battTemp < 5.0 && now - (state['victron/battery/temperature']?.updated_at || 0) < 30 * 60 * 1000) {
+      const key = 'watchdog_batt_temp';
+      if (!this.isCooldown(key, 6 * 60 * 60 * 1000)) {
+        this.setCooldown(key);
+        await notificationService.sendNotification({
+          title: `🧊 Akun lämpötila matala (${battTemp.toFixed(1)} °C)`,
+          body: `LiFePO4-akun lämpötila lähestyy 2 °C latausestirajaa (${battTemp.toFixed(1)} °C).`,
+          severity: battTemp < 2.5 ? 'critical' : 'warning',
+          type: 'watchdog',
+          url: '/#victron',
+        });
+      }
+    }
+
+    // 7c. VILP sustained low-COP / defrost-stuck watchdog
+    const freq = parseFloat(state['main/Compressor_Freq']?.value || '0');
+    const heatConsW = parseFloat(state['main/Heat_Power_Consumption']?.value || '0');
+    const heatProdW = parseFloat(state['main/Heat_Power_Production']?.value || '0');
+    const outTemp = parseFloat(state['main/Outside_Temp']?.value || '0');
+    const isDefrost = state['main/Defrosting_State']?.value === '1';
+    const cop = heatConsW > 500 ? heatProdW / heatConsW : null;
+
+    if (freq >= 25 && heatConsW >= 1000 && cop !== null && cop < 1.2 && outTemp > -10 && !isDefrost) {
+      if (!this.lowCopStartTime) {
+        this.lowCopStartTime = now;
+      } else if (now - this.lowCopStartTime >= 30 * 60 * 1000) {
+        const key = 'watchdog_vilp_low_cop';
+        if (!this.isCooldown(key, 6 * 60 * 60 * 1000)) {
+          this.setCooldown(key);
+          await notificationService.sendNotification({
+            title: `⚠️ VILP hyötysuhde matala (COP ${cop.toFixed(2)})`,
+            body: `Kompressori (${freq} Hz) on käynyt yli 30 min COP:lla ${cop.toFixed(2)} ulkolämpötilassa ${outTemp.toFixed(1)} °C. Tarkista ulkoyksikkö / sulatus.`,
+            severity: 'warning',
+            type: 'watchdog',
+            url: '/#heating',
+          });
+        }
+      }
+    } else {
+      this.lowCopStartTime = null;
+    }
+  }
+
+  /**
+   * 8. Weekly Sunday Evening Summary Report (Sunday 20:00)
+   */
+  async checkWeeklyReport(settings) {
+    if (settings.weekly_report_enabled === 'false') return;
+    const now = new Date();
+    // Sunday === 0, 20:00..20:15
+    if (now.getDay() !== 0 || now.getHours() !== 20 || now.getMinutes() > 15) return;
+
+    const dateStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    if (this.lastWeeklyReportDate === dateStr) return;
+    this.lastWeeklyReportDate = dateStr;
+
+    try {
+      const dailyCosts = db.getDailyCosts ? db.getDailyCosts(7) : [];
+      const vilpCons = dailyCosts.reduce((a, r) => a + (Number(r.total_consumption_kwh) || 0), 0);
+      const vilpProd = dailyCosts.reduce((a, r) => a + (Number(r.total_production_kwh) || 0), 0);
+      const weekCop = vilpCons > 1 ? (vilpProd / vilpCons).toFixed(2) : '—';
+      const vilpSavings = dailyCosts.reduce((a, r) => a + (Number(r.savings_eur) || 0), 0);
+
+      const victronRows = db.getVictronDailyProfits ? db.getVictronDailyProfits(7) : [];
+      const battProfit = victronRows.reduce((a, r) => a + (Number(r.net_profit_eur) || 0), 0);
+      const battCycles = victronRows.reduce((a, r) => a + (Number(r.cycles) || 0), 0);
+      const chAc = victronRows.reduce((a, r) => a + (Number(r.charge_ac_kwh) || 0), 0);
+      const chDc = victronRows.reduce((a, r) => a + (Number(r.charge_dc_kwh) || 0), 0);
+      const disDc = victronRows.reduce((a, r) => a + (Number(r.discharge_dc_kwh) || 0), 0);
+      const disAc = victronRows.reduce((a, r) => a + (Number(r.self_consume_kwh) || 0) + (Number(r.feed_in_kwh) || 0), 0);
+      const rtePct = chAc > 1 && disDc > 1 ? (((chDc / chAc) * (disAc / disDc)) * 100).toFixed(0) : null;
+
+      const battPart = `Akku: ${battProfit >= 0 ? '+' : ''}${battProfit.toFixed(2)} € (${battCycles.toFixed(1)} sykliä${rtePct ? `, hyötys. ${rtePct}%` : ''})`;
+      const vilpPart = `VILP: ${vilpCons.toFixed(0)} kWh (COP ${weekCop}, säästö ${vilpSavings.toFixed(1)} €)`;
+
+      await notificationService.sendNotification({
+        title: '📊 Kotiäly Viikkoraportti (7 pv)',
+        body: `${battPart} · ${vilpPart}.`,
+        severity: 'info',
+        type: 'weekly_report',
+        url: '/#trends',
+      });
+    } catch (err) {
+      console.error('[AlertEngine] Weekly report generation failed:', err.message);
     }
   }
 

@@ -960,9 +960,57 @@ function computePlan() {
     }
   }
 
-  // Apply real-time hardware / BMS safety overrides to current directive
+  // Apply real-time Peak Shaving (fuse/power protection) & Sauna ESS coordination
   const batt = victronStatus?.battery;
   const sys = victronStatus?.system;
+  const grid = victronStatus?.grid;
+  const fullState = db.getFullState ? db.getFullState() : {};
+  const saunaOn =
+    fullState['tuya/sauna/switch']?.value === '1' ||
+    fullState['tuya/sauna/switch']?.value === 'true';
+
+  if (!manualOverride.active && !emergencyLock.active && victronStatus?.connected) {
+    const PEAK_SHAVE_TOTAL_W = 10000; // 10 kW 3-phase peak shaving threshold
+    const PEAK_SHAVE_L1_A = 25; // Safe margin below 35 A main fuse on L1
+    const houseTotalW = Number(sys?.acConsumptionPower ?? grid?.power ?? 0);
+    const l1CurrentA = Number(grid?.l1?.current ?? 0);
+    const isPeakLoad = houseTotalW >= PEAK_SHAVE_TOTAL_W || l1CurrentA >= PEAK_SHAVE_L1_A;
+
+    if (activeAction === 'CHARGE' && (saunaOn || isPeakLoad)) {
+      activeAction = 'HOLD';
+      activePowerW = 0;
+      safetyOverride = saunaOn
+        ? 'Sauna päällä — akun lataus tauolla sulakesuojauksen vuoksi'
+        : `Huipputehosuojaus (${(houseTotalW / 1000).toFixed(1)} kW / L1 ${l1CurrentA.toFixed(1)} A)`;
+      activeReason = saunaOn
+        ? '🧖 Sauna lämpiää — akun lataus tauotettu tilapäisesti L1-kuormituksen keventämiseksi.'
+        : `⚡ Huipputehon leikkaus: talon kuorma ${(houseTotalW / 1000).toFixed(1)} kW (L1 ${l1CurrentA.toFixed(1)} A) — akun lataus tauolla.`;
+    } else if (
+      activeAction === 'HOLD' &&
+      isPeakLoad &&
+      batt?.soc != null &&
+      batt.soc > cfg.minSocPct + 2 &&
+      !sys?.dischargeDisabled
+    ) {
+      activeAction = 'SELF_CONSUME';
+      activePowerW = Math.round(hw.effectiveMaxDischargeW);
+      safetyOverride = `Huipputehon leikkaus (${(houseTotalW / 1000).toFixed(1)} kW / L1 ${l1CurrentA.toFixed(1)} A)`;
+      activeReason = `⚡ Peak Shaving: talon kuorma ${(houseTotalW / 1000).toFixed(1)} kW (L1 ${l1CurrentA.toFixed(1)} A) — akku keventää huippukuormaa (max ${(hw.effectiveMaxDischargeW / 1000).toFixed(1)} kW).`;
+    } else if (
+      activeAction === 'HOLD' &&
+      saunaOn &&
+      firstSlot.spotWithVatCents >= cfg.minDischargeSpotCents &&
+      batt?.soc != null &&
+      batt.soc > cfg.minSocPct + 5 &&
+      !sys?.dischargeDisabled
+    ) {
+      activeAction = 'SELF_CONSUME';
+      activePowerW = Math.round(hw.effectiveMaxDischargeW);
+      activeReason = `🧖 Saunan akkukoordinaatio: sauna päällä (${firstSlot.buyPriceCents.toFixed(1)} snt/kWh) — akku kattaa osan kiuaskuormasta.`;
+    }
+  }
+
+  // Apply real-time hardware / BMS safety overrides to current directive
   const criticalAlarms = [...(batt?.alarms || []), ...(victronStatus?.inverter?.alarms || [])].filter(
     (a) => a.level === 'alarm'
   );
@@ -1141,13 +1189,18 @@ function evaluate() {
 
       if (changed && db.insertApcLog) {
         try {
-          db.insertApcLog(
-            `VICTRON_${directive.action}`,
-            `ESS-optimoija: ${directive.actionLabel} — ${directive.reason}`,
-            directive.buyPriceCents,
-            victronStatus.battery?.soc,
-            null
-          );
+          db.insertApcLog({
+            action: `Akku: ${directive.actionLabel}`,
+            reason: directive.reason,
+            price_cents: directive.buyPriceCents,
+            outdoor_temp: plan.slots?.[0]?.outdoorTempC ?? null,
+            directive: `ESS_${directive.action}`,
+            details: {
+              soc: victronStatus.battery?.soc ?? null,
+              plannedPowerW: directive.plannedPowerW,
+              safetyOverride: directive.safetyOverride,
+            },
+          });
         } catch {
           // ignore log failure
         }
@@ -1245,13 +1298,12 @@ function triggerEmergencyShutdown(reason = 'Palo- / häkähälytys', devices = [
 
   if (!existing.active && db.insertApcLog) {
     try {
-      db.insertApcLog(
-        'VICTRON_EMERGENCY_SHUTDOWN',
-        `🚨 HÄTÄSAMMUTUS: ${reason}`,
-        null,
-        victronClient.getStatus()?.battery?.soc ?? null,
-        null
-      );
+      db.insertApcLog({
+        action: '🚨 Akku: Hätäsammutus',
+        reason: `🚨 HÄTÄSAMMUTUS: ${reason}`,
+        directive: 'ESS_EMERGENCY',
+        details: { soc: victronClient.getStatus()?.battery?.soc ?? null, devices },
+      });
     } catch { }
   }
 
@@ -1276,13 +1328,12 @@ function clearEmergencyLock(restoreInverter = true) {
 
   if (db.insertApcLog) {
     try {
-      db.insertApcLog(
-        'VICTRON_EMERGENCY_RESET',
-        'Hätäsammutus kuitattu ja akkujärjestelmä palautettu normaalitilaan.',
-        null,
-        victronClient.getStatus()?.battery?.soc ?? null,
-        null
-      );
+      db.insertApcLog({
+        action: 'Akku: Hätäsammutus kuitattu',
+        reason: 'Hätäsammutus kuitattu ja akkujärjestelmä palautettu normaalitilaan.',
+        directive: 'ESS_HOLD',
+        details: { soc: victronClient.getStatus()?.battery?.soc ?? null },
+      });
     } catch { }
   }
 

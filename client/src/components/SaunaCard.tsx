@@ -43,6 +43,28 @@ export function SaunaCard({ readOnly = false }: SaunaCardProps) {
   const [historyData, setHistoryData] = useState<{ time: number; temperature?: number; humidity?: number }[]>([]);
   const [historyLoading, setHistoryLoading] = useState<boolean>(false);
   const [now, setNow] = useState<number>(Date.now());
+  const [costEstimate, setCostEstimate] = useState<{
+    estimatedKwh: number;
+    avgBuyCents: number;
+    estimatedCostEur: number;
+  } | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    apiFetch(`/api/sauna/estimate?duration=${selectedDuration}&delay=${selectedDelay}`)
+      .then((r) => r.json())
+      .then((j) => {
+        if (!cancelled && j.ok) {
+          setCostEstimate({
+            estimatedKwh: j.estimatedKwh,
+            avgBuyCents: j.avgBuyCents,
+            estimatedCostEur: j.estimatedCostEur,
+          });
+        }
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [selectedDuration, selectedDelay]);
 
   const todayStr = toLocalDateString(new Date());
 
@@ -1457,6 +1479,38 @@ export function SaunaCard({ readOnly = false }: SaunaCardProps) {
                 ))}
               </div>
             </div>
+          </div>
+        )}
+
+        {/* Estimated Session Cost Pill */}
+        {!isOn && costEstimate && (
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 8,
+              padding: '8px 12px',
+              borderRadius: 10,
+              background: 'rgba(250, 204, 21, 0.08)',
+              border: '1px solid rgba(250, 204, 21, 0.25)',
+              fontSize: 12,
+              color: '#fde047',
+            }}
+          >
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+              <span>💶</span>
+              <span>
+                Arvioitu saunakerran hinta ({formattedDuration}
+                {selectedDelay > 0 ? `, klo ${plannedStartTime}` : ''}):
+              </span>
+            </span>
+            <span style={{ fontWeight: 700, whiteSpace: 'nowrap' }}>
+              ~{costEstimate.estimatedCostEur.toFixed(2)} €{' '}
+              <span style={{ fontWeight: 400, color: 'var(--text-muted)', fontSize: 11 }}>
+                ({costEstimate.estimatedKwh.toFixed(1)} kWh · {costEstimate.avgBuyCents.toFixed(1)} snt/kWh)
+              </span>
+            </span>
           </div>
         )}
 

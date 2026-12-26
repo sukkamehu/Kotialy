@@ -1992,6 +1992,163 @@ router.get(['/tuya/sauna', '/sauna'], (req, res) => {
 });
 
 /**
+ * GET /api/sauna/estimate?duration=105&delay=0
+ * Estimate electricity cost (€) for a sauna session using live 15-min Nord Pool prices & day/night transfer.
+ */
+router.get(['/sauna/estimate', '/tuya/sauna/estimate'], (req, res) => {
+  try {
+    const durationMin = Math.max(15, Math.min(180, parseInt(req.query.duration, 10) || 105));
+    const delayMin = Math.max(0, Math.min(720, parseInt(req.query.delay, 10) || 0));
+    const now = Date.now();
+    const startMs = now + delayMin * 60000;
+    const endMs = startMs + durationMin * 60000;
+
+    // Calibrate average kW from past completed sauna sessions if available, else 9 kW kiuas profile
+    // (45 min heat-up @ 8.5 kW + remaining time thermostat cycling @ 3.8 kW)
+    const heatupMin = Math.min(durationMin, 45);
+    const holdMin = Math.max(0, durationMin - heatupMin);
+    let estKwh = (heatupMin / 60) * 8.5 + (holdMin / 60) * 3.8;
+    try {
+      const past = getSaunaSessions(15).filter(
+        (s) => s.status === 'completed' && s.duration_minutes >= 30 && s.energy_kwh > 1
+      );
+      if (past.length >= 3) {
+        const avgKw = past.reduce((acc, s) => acc + s.energy_kwh / (s.duration_minutes / 60), 0) / past.length;
+        if (avgKw >= 3.0 && avgKw <= 11.0) {
+          estKwh = avgKw * (durationMin / 60);
+        }
+      }
+    } catch { /* fallback to physical model */ }
+
+    const costSettings = getCostSettings();
+    const vatMult = 1 + (Number(costSettings.vat_percent) || 25.5) / 100;
+    const marginCents = Number(costSettings.margin_cents_kwh ?? 0.286);
+
+    const buyCentsAt = (tsMs, spotEurMwh) => {
+      const spotVat0 = spotEurMwh / 10;
+      const h = new Date(tsMs).getHours();
+      const isNight = h >= 22 || h < 7;
+      const transfer =
+        costSettings.transfer_mode === 'day_night'
+          ? isNight
+            ? Number(costSettings.transfer_night_cents_kwh ?? 3.12)
+            : Number(costSettings.transfer_day_cents_kwh ?? 5.11)
+          : Number(costSettings.transfer_cents_kwh ?? 4.5);
+      return spotVat0 * vatMult + marginCents + transfer;
+    };
+
+    const rawPrices = nordpoolClient.getPrices(startMs - 900000, endMs + 900000);
+    const currentObj = nordpoolClient.getCurrentPrice();
+    const fallbackEurMwh = currentObj ? currentObj.price : 40;
+
+    // Integrate cost in 15-min steps (weighted by heat-up vs hold power)
+    const stepMs = 15 * 60000;
+    let totalCostCents = 0;
+    let totalWeightKwh = 0;
+    for (let t = startMs; t < endMs; t += stepMs) {
+      const segEnd = Math.min(endMs, t + stepMs);
+      const segHours = (segEnd - t) / 3600000;
+      const elapsedMin = (t - startMs) / 60000;
+      const segPowerKw = elapsedMin < 45 ? 8.5 : 3.8;
+      const segKwh = segPowerKw * segHours;
+      const pRow = rawPrices.find((p) => p.start_time <= t && p.end_time > t);
+      const buyC = buyCentsAt(t, pRow ? pRow.price : fallbackEurMwh);
+      totalCostCents += segKwh * buyC;
+      totalWeightKwh += segKwh;
+    }
+
+    const avgBuyCents = totalWeightKwh > 0 ? totalCostCents / totalWeightKwh : buyCentsAt(startMs, fallbackEurMwh);
+    const costEur = (estKwh * avgBuyCents) / 100;
+
+    res.json({
+      ok: true,
+      durationMinutes: durationMin,
+      delayMinutes: delayMin,
+      estimatedKwh: Math.round(estKwh * 10) / 10,
+      avgBuyCents: Math.round(avgBuyCents * 10) / 10,
+      estimatedCostEur: Math.round(costEur * 100) / 100,
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+/**
+ * GET /api/activity/feed
+ * Unified "Mitä Kotiäly teki tänään?" automation & alert timeline (VILP, ESS battery, Sauna, Alerts).
+ */
+router.get('/activity/feed', (req, res) => {
+  try {
+    const limit = Math.max(5, Math.min(100, parseInt(req.query.limit, 10) || 40));
+    const items = [];
+
+    // 1. APC & Victron ESS decision logs
+    try {
+      const apcLogs = getApcLogs(limit);
+      for (const l of apcLogs) {
+        const isEss = String(l.directive || '').startsWith('ESS_') || String(l.action || '').startsWith('Akku');
+        const isDhwPump = String(l.action || '').includes('LKV-kiertovesipumppu');
+        items.push({
+          id: `apc-${l.id}`,
+          timestamp: l.timestamp,
+          category: isEss ? 'battery' : isDhwPump ? 'dhw' : 'vilp',
+          badge: l.directive || 'APC',
+          title: l.action || l.directive || 'Automaatiopäätös',
+          body: l.reason || '',
+          priceCents: l.price_cents != null ? Number(l.price_cents) : null,
+          severity: String(l.directive || '').includes('EMERGENCY') ? 'critical' : 'info',
+        });
+      }
+    } catch { /* ignore */ }
+
+    // 2. Notifications & Watchdog alerts
+    try {
+      const notifs = getNotificationHistory(Math.min(limit, 30));
+      for (const n of notifs) {
+        items.push({
+          id: `notif-${n.id}`,
+          timestamp: n.created_at,
+          category: n.type === 'weekly_report' || n.type === 'daily_report' ? 'report' : 'alert',
+          badge: n.type === 'watchdog' ? 'WATCHDOG' : (n.type || 'ILMOITUS').toUpperCase(),
+          title: n.title || 'Ilmoitus',
+          body: n.body || '',
+          priceCents: null,
+          severity: n.severity || 'info',
+        });
+      }
+    } catch { /* ignore */ }
+
+    // 3. Sauna sessions
+    try {
+      const sessions = getSaunaSessions(10);
+      for (const s of sessions) {
+        const ts = s.end_time || s.start_time;
+        if (!ts) continue;
+        const costTxt = s.cost_eur != null ? ` · ${Number(s.cost_eur).toFixed(2)} €` : '';
+        const kwhTxt = s.energy_kwh != null ? `${Number(s.energy_kwh).toFixed(1)} kWh` : '';
+        items.push({
+          id: `sauna-${s.id}`,
+          timestamp: ts,
+          category: 'sauna',
+          badge: s.status === 'heating' ? 'SAUNA PÄÄLLÄ' : 'SAUNA',
+          title: s.status === 'heating' ? '🧖 Sauna lämpiää' : `🧖 Saunakerta (${s.duration_minutes || 0} min)`,
+          body: s.status === 'heating'
+            ? 'Kiuas päällä.'
+            : `Huippulämpö ${s.peak_temp != null ? `${Number(s.peak_temp).toFixed(0)} °C` : '—'}${kwhTxt ? ` · ${kwhTxt}` : ''}${costTxt}`,
+          priceCents: s.avg_price_cents != null ? Number(s.avg_price_cents) : null,
+          severity: 'info',
+        });
+      }
+    } catch { /* ignore */ }
+
+    items.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+    res.json({ ok: true, items: items.slice(0, limit) });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+/**
  * GET /api/sauna/sessions
  * Get list of historical sauna heating sessions with energy and cost.
  */

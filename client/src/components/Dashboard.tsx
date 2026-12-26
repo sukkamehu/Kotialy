@@ -4,6 +4,7 @@ import type { ZigbeeRegistry } from '../types/zigbee';
 import { StatusBar } from './StatusBar';
 import { CategoryHub, type CategoryId } from './CategoryHub';
 import { SavingsSummaryCard } from './SavingsSummaryCard';
+import { ActivityFeedCard } from './ActivityFeedCard';
 import { HeatingPage } from './HeatingPage';
 import { SaunaPage } from './SaunaPage';
 import { RoborockPage } from './RoborockPage';
@@ -283,6 +284,7 @@ export function Dashboard({
                 onSelectCategory={(cat: CategoryId) => handleTabChange(cat)}
               />
               <SavingsSummaryCard />
+              <ActivityFeedCard />
             </ErrorBoundary>
           )}
 

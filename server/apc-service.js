@@ -161,9 +161,19 @@ class ApcService {
 
       // Cold Comfort Guard: Estetään hintapudotus jos asunnon todellinen sisälämpötila on liian alhainen
       const indoorMinLimit = settings.indoor_min_temp_c != null ? settings.indoor_min_temp_c : 20.5;
+      const indoorTarget = settings.indoor_target_temp_c != null ? settings.indoor_target_temp_c : 21.3;
       if (settings.indoor_feedback_enabled !== false && indoorTemp != null && indoorTemp <= indoorMinLimit && activeDirective === 'SETBACK') {
         activeDirective = 'NORMAL';
         reason = `Mukavuussuoja: Sisälämpötila (${indoorTemp}°C) alle minimirajan (${indoorMinLimit}°C) · Hintapudotus estetty`;
+      } else if (
+        settings.indoor_feedback_enabled !== false &&
+        indoorTemp != null &&
+        indoorTemp >= indoorTarget + 0.8 &&
+        activeDirective === 'BOOST' &&
+        reason.startsWith('Ennakoiva esilämmitys')
+      ) {
+        activeDirective = 'NORMAL';
+        reason = `Ennakoiva esilämmitys valmis: sisälämpötila (${indoorTemp}°C) saavutti tavoitteen (+0,8 °C)`;
       }
 
       const prevDirective = this.currentDirective;
@@ -250,7 +260,7 @@ class ApcService {
     const heatingCutoff = settings.heating_cutoff_c != null ? settings.heating_cutoff_c : 13;
     const isAboveCutoff = outsideTemp != null && outsideTemp >= heatingCutoff && settings.prevent_curve_shift_above_cutoff !== false;
 
-    return prices.map((p) => {
+    const plan = prices.map((p) => {
       const isDhwSlot = cheapestDhw && p.start_time >= cheapestDhw.start && p.end_time <= cheapestDhw.end;
       let directive = 'NORMAL';
       let reason = 'Normaali hintataso';
@@ -326,6 +336,32 @@ class ApcService {
         is_dhw_slot: !!isDhwSlot,
       };
     });
+
+    // Proactive Indoor Pre-Heating: if a severe price spike (>= 15 snt & >= 5 snt above current) is coming
+    // in the next 1..3 hours and lasts >= 1.5h, gently pre-heat (+2°C buffer / +0.6°C indoor) during NORMAL slots
+    if (!isAboveCutoff && settings.mode !== 'dhw_only' && settings.indoor_feedback_enabled !== false) {
+      const spikeFloorCents = Math.max(15, (settings.peak_threshold_cents || 20) * 0.8);
+      for (let i = 0; i < plan.length; i++) {
+        const s = plan[i];
+        if (s.directive !== 'NORMAL') continue;
+        const lookStart = s.end_time;
+        const lookEnd = s.end_time + 3 * 3600000;
+        const upcomingSpikes = plan.filter(
+          (u) => u.start_time >= lookStart && u.start_time < lookEnd && u.directive === 'SETBACK' && u.price >= spikeFloorCents
+        );
+        const spikeHours = upcomingSpikes.reduce((acc, u) => acc + Math.max(0.25, (u.end_time - u.start_time) / 3600000), 0);
+        if (spikeHours >= 1.5) {
+          const avgSpike = upcomingSpikes.reduce((acc, u) => acc + u.price, 0) / upcomingSpikes.length;
+          if (avgSpike - s.price >= 5.0) {
+            s.directive = 'BOOST';
+            s.buffer_shift = Math.min(2, settings.buffer_boost_c || 2);
+            s.reason = `Ennakoiva esilämmitys: tulossa hintapiikki (${avgSpike.toFixed(1)} snt/kWh, ${spikeHours.toFixed(1)} h) · varataan lämpöä rakenteisiin`;
+          }
+        }
+      }
+    }
+
+    return plan;
   }
 
   /**
