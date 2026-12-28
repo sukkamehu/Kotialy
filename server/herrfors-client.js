@@ -400,20 +400,6 @@ class HerrforsClient {
       db.updateHerrforsSetting('last_sync_status', 'OK');
       console.log(`[HERRFORS] Synkronointi valmis. Tallennettu yhteensä ${totalSaved} 15-min mittauspistettä.`);
 
-      // Automatically push backup to Cloudflare R2 if configured
-      if (totalSaved > 0) {
-        try {
-          const s3Service = require('./s3-service');
-          if (s3Service && s3Service.isConfigured()) {
-            s3Service.backupDatabase().catch(err => {
-              console.error('[R2] Post-sync backup failed:', err.message);
-            });
-          }
-        } catch {
-          // ignore
-        }
-      }
-
       return { ok: true, totalSaved };
     } catch (err) {
       this.lastError = err.message;

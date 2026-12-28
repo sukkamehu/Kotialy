@@ -91,6 +91,10 @@ class S3Service {
       return { success: false, error: `Database file not found at ${dbPath}` };
     }
 
+    if (this.lastBackupStatus === 'running') {
+      return { success: false, error: 'Backup already in progress' };
+    }
+
     this.lastBackupStatus = 'running';
     try {
       // WAL checkpoint so all committed transactions are in main file
@@ -101,8 +105,11 @@ class S3Service {
         }
       } catch {}
 
-      const rawData = fs.readFileSync(dbPath);
-      const compressedData = zlib.gzipSync(rawData, { level: 6 });
+      const rawData = await fs.promises.readFile(dbPath);
+      // Async gzip so compressing 300+ MB never blocks Node event loop / HTTP / MQTT
+      const compressedData = await new Promise((resolve, reject) => {
+        zlib.gzip(rawData, { level: 6 }, (err, buf) => (err ? reject(err) : resolve(buf)));
+      });
 
       const latestRelKey = 'backups/kotialy-latest.db.gz';
       const previousRelKey = 'backups/kotialy-previous.db.gz';
@@ -329,12 +336,28 @@ class S3Service {
     const intervalMinutes = parseInt(process.env.BACKUP_INTERVAL_MINUTES || '720');
     const intervalMs = Math.max(1, intervalMinutes) * 60 * 1000;
 
-    console.log(`[R2] Käynnistetään Cloudflare R2 automaattinen varmuuskopiointi (2x / vrk, ${intervalMinutes} minuutin välein)...`);
+    console.log(`[R2] Käynnistetään Cloudflare R2 automaattinen varmuuskopiointi (${intervalMinutes} min / ${(intervalMinutes / 60).toFixed(0)} h välein)...`);
 
+    // On boot, only run an immediate backup if the latest R2 backup is older than intervalMs
     if (this.isConfigured()) {
-      setTimeout(() => {
-        this.backupDatabase().catch(() => {});
-      }, 15_000);
+      setTimeout(async () => {
+        try {
+          const existing = await this.listBackups();
+          const latestDb = existing.find((b) => b.key && b.key.endsWith('kotialy-latest.db.gz'));
+          if (latestDb?.lastModified) {
+            const ageMs = Date.now() - new Date(latestDb.lastModified).getTime();
+            this.lastBackupAt = new Date(latestDb.lastModified).getTime();
+            if (ageMs < intervalMs) {
+              const nextInMin = Math.round((intervalMs - ageMs) / 60000);
+              console.log(`[R2] Viimeisin varmuuskopio on tuore (${Math.round(ageMs / 60000)} min vanha) — seuraava ajastettu varmuuskopio n. ${nextInMin} min päästä.`);
+              return;
+            }
+          }
+          await this.backupDatabase();
+        } catch {
+          // ignore
+        }
+      }, 30_000);
     }
 
     this.backupIntervalTimer = setInterval(() => {
