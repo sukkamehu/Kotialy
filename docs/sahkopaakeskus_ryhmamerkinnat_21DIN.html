@@ -1,0 +1,385 @@
+<!DOCTYPE html>
+<html lang="fi">
+<head>
+  <meta charset="UTF-8" />
+  <title>Sähköpääkeskuksen ryhmämerkinnät (4 × 21 DIN · 17,7 × 40 mm)</title>
+  <style>
+    @page {
+      size: A4 landscape;
+      margin: 0;
+    }
+    * {
+      box-sizing: border-box;
+      -webkit-print-color-adjust: exact !important;
+      print-color-adjust: exact !important;
+    }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: #ffffff;
+      font-family: -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
+      color: #111111;
+    }
+    .page {
+      width: 297mm;
+      height: 210mm;
+      padding: 6mm 10mm 5mm 10mm;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      page-break-after: always;
+      break-after: page;
+    }
+    .page:last-child {
+      page-break-after: auto;
+      break-after: auto;
+    }
+    .page-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      border-bottom: 0.35mm solid #cccccc;
+      padding-bottom: 1.5mm;
+      margin-bottom: 1.5mm;
+      font-size: 7.5pt;
+      color: #444444;
+    }
+    .page-header strong {
+      color: #111111;
+      font-size: 8.5pt;
+    }
+    .strips-col {
+      display: flex;
+      flex-direction: column;
+      gap: 3.2mm;
+    }
+    .strip-wrap {
+      display: flex;
+      flex-direction: column;
+      gap: 0.7mm;
+    }
+    .strip-meta {
+      font-size: 6.8pt;
+      font-weight: 700;
+      color: #555555;
+      letter-spacing: 0.2px;
+      display: flex;
+      justify-content: space-between;
+    }
+    .strip {
+      display: flex;
+      flex-direction: row;
+      height: 40mm;
+      border: 0.35mm solid #111111;
+      background: #ffffff;
+      width: fit-content;
+    }
+    .cell {
+      height: 100%;
+      border-right: 0.25mm solid #888888;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      position: relative;
+    }
+    .cell:last-child {
+      border-right: none;
+    }
+    .cell.d1 { width: 17.7mm; }
+    .cell.d3 { width: 53.1mm; }
+    .cell.d4 { width: 70.8mm; }
+
+    .cell-top {
+      height: 6.2mm;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 6.5pt;
+      font-weight: 800;
+      letter-spacing: 0.2px;
+      border-bottom: 0.25mm solid #333333;
+      flex-shrink: 0;
+      padding: 0 0.6mm;
+      text-align: center;
+      line-height: 1;
+    }
+    .t-10a  { background: #DBEAFE; color: #1E3A8A; }
+    .t-16a  { background: #DCFCE7; color: #14532D; }
+    .t-25a  { background: #FFD200; color: #111111; }
+    .t-pwr  { background: #FEE2E2; color: #991B1B; }
+    .t-vvs  { background: #E0F2FE; color: #0C4A6E; }
+    .t-ctrl { background: #F3E8FF; color: #581C87; }
+    .t-blank { background: #F8FAFC; color: #94A3B8; }
+
+    .cell-body {
+      flex: 1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 1.2mm 0.8mm;
+      overflow: hidden;
+    }
+    .vtext {
+      writing-mode: vertical-rl;
+      transform: rotate(180deg);
+      font-size: 7.4pt;
+      font-weight: 700;
+      line-height: 1.15;
+      text-align: center;
+      max-height: 31.5mm;
+      word-break: break-word;
+    }
+    .vtext.sm {
+      font-size: 6.7pt;
+    }
+    .htext {
+      font-size: 9.2pt;
+      font-weight: 800;
+      line-height: 1.22;
+      text-align: center;
+      padding: 0 2mm;
+    }
+    .htext .sub {
+      display: block;
+      font-size: 7.2pt;
+      font-weight: 600;
+      color: #444444;
+      margin-top: 1mm;
+    }
+    .cell.is-inv .cell-body {
+      background: #FEF9C3;
+    }
+    .cell.is-inv .vtext {
+      font-weight: 900;
+    }
+    .cell-num {
+      position: absolute;
+      bottom: 0.6mm;
+      right: 0.9mm;
+      font-size: 5.2pt;
+      color: #999999;
+      font-weight: 600;
+    }
+    .ruler-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 6.8pt;
+      color: #555555;
+      border-top: 0.3mm solid #dddddd;
+      padding-top: 1.2mm;
+    }
+    .ruler-box {
+      display: inline-flex;
+      align-items: center;
+      gap: 2mm;
+    }
+    .ruler-100 {
+      width: 100mm;
+      height: 3.2mm;
+      border-left: 0.4mm solid #111;
+      border-right: 0.4mm solid #111;
+      border-bottom: 0.4mm solid #111;
+      position: relative;
+      display: inline-block;
+    }
+    .ruler-100::after {
+      content: "Tarkistusmitta: tasan 100,0 mm (tulosta 100 % koossa)";
+      position: absolute;
+      left: 50%;
+      top: -0.4mm;
+      transform: translateX(-50%);
+      font-size: 5.8pt;
+      font-weight: 700;
+      white-space: nowrap;
+      color: #111111;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- ═══════════════════════════════════════════════════════════════════════ -->
+  <!-- SIVU 1: OSA A (DIN 1–13 · leveys 13 × 17,7 mm = 230,1 mm · kork. 40 mm) -->
+  <!-- ═══════════════════════════════════════════════════════════════════════ -->
+  <div class="page">
+    <div class="page-header">
+      <strong>SÄHKÖPÄÄKESKUS · RYHMÄMERKINNÄT — OSA A (DIN 1–13)</strong>
+      <span>1 DIN = 17,7 × 40,0 mm · Osa A leveys 230,1 mm (liitä Osa B oikealle)</span>
+    </div>
+
+    <div class="strips-col">
+      <!-- RYHMÄ 1 (10A): DIN 1..13 -->
+      <div class="strip-wrap">
+        <div class="strip-meta" style="width: 230.1mm;">
+          <span>RYHMÄ 1 (10 A) — Osa A (1–13 / 21 DIN)</span>
+          <span>✂ Leikkaa reunoja pitkin · Jatkuu sivulla 2 →</span>
+        </div>
+        <div class="strip">
+          <div class="cell d1"><div class="cell-top t-10a">10 A</div><div class="cell-body"><div class="vtext">Liesituuletin</div></div><span class="cell-num">1</span></div>
+          <div class="cell d1"><div class="cell-top t-10a">10 A</div><div class="cell-body"><div class="vtext">Pistorasia,<br/>autotalli</div></div><span class="cell-num">2</span></div>
+          <div class="cell d1"><div class="cell-top t-10a">10 A</div><div class="cell-body"><div class="vtext">Varaaja,<br/>lisävastus</div></div><span class="cell-num">3</span></div>
+          <div class="cell d1"><div class="cell-top t-10a">10 A</div><div class="cell-body"><div class="vtext">Valaistus,<br/>MH1</div></div><span class="cell-num">4</span></div>
+          <div class="cell d1"><div class="cell-top t-10a">10 A</div><div class="cell-body"><div class="vtext">Valaistus,<br/>Keittiö</div></div><span class="cell-num">5</span></div>
+          <div class="cell d1"><div class="cell-top t-10a">10 A</div><div class="cell-body"><div class="vtext">Valaistus,<br/>MH2</div></div><span class="cell-num">6</span></div>
+          <div class="cell d1"><div class="cell-top t-10a">10 A</div><div class="cell-body"><div class="vtext">Valaistus,<br/>Olohuone</div></div><span class="cell-num">7</span></div>
+          <div class="cell d1"><div class="cell-top t-10a">10 A</div><div class="cell-body"><div class="vtext sm">Valaistus,<br/>KHH + Tuulikaappi</div></div><span class="cell-num">8</span></div>
+          <div class="cell d1"><div class="cell-top t-10a">10 A</div><div class="cell-body"><div class="vtext">Valaistus,<br/>Eteinen</div></div><span class="cell-num">9</span></div>
+          <div class="cell d1"><div class="cell-top t-10a">10 A</div><div class="cell-body"><div class="vtext sm">Valaistus,<br/>Tekninen tila</div></div><span class="cell-num">10</span></div>
+          <div class="cell d1"><div class="cell-top t-10a">10 A</div><div class="cell-body"><div class="vtext">Valaistus,<br/>2 kr. aula</div></div><span class="cell-num">11</span></div>
+          <div class="cell d1"><div class="cell-top t-10a">10 A</div><div class="cell-body"><div class="vtext">Valaistus,<br/>AT + Varasto</div></div><span class="cell-num">12</span></div>
+          <div class="cell d1"><div class="cell-top t-10a">10 A</div><div class="cell-body"><div class="vtext sm">Valaistus,<br/>2 kr. MH4–5</div></div><span class="cell-num">13</span></div>
+        </div>
+      </div>
+
+      <!-- RYHMÄ 2 (16A): DIN 1..13 -->
+      <div class="strip-wrap">
+        <div class="strip-meta" style="width: 230.1mm;">
+          <span>RYHMÄ 2 (16 A) — Osa A (1–13 / 21 DIN)</span>
+          <span>Jatkuu sivulla 2 →</span>
+        </div>
+        <div class="strip">
+          <div class="cell d1"><div class="cell-top t-16a">16 A</div><div class="cell-body"><div class="vtext sm">Tekninen tila,<br/>PR ohjaus</div></div><span class="cell-num">1</span></div>
+          <div class="cell d1"><div class="cell-top t-blank"></div><div class="cell-body"></div><span class="cell-num">2</span></div>
+          <div class="cell d1"><div class="cell-top t-blank"></div><div class="cell-body"></div><span class="cell-num">3</span></div>
+          <div class="cell d1"><div class="cell-top t-blank"></div><div class="cell-body"></div><span class="cell-num">4</span></div>
+          <div class="cell d1"><div class="cell-top t-blank"></div><div class="cell-body"></div><span class="cell-num">5</span></div>
+          <div class="cell d1"><div class="cell-top t-blank"></div><div class="cell-body"></div><span class="cell-num">6</span></div>
+          <div class="cell d1"><div class="cell-top t-16a">16 A</div><div class="cell-body"><div class="vtext sm">Ilmalämpö-<br/>pumput</div></div><span class="cell-num">7</span></div>
+          <div class="cell d1"><div class="cell-top t-blank"></div><div class="cell-body"></div><span class="cell-num">8</span></div>
+          <div class="cell d1"><div class="cell-top t-blank"></div><div class="cell-body"></div><span class="cell-num">9</span></div>
+          <div class="cell d1"><div class="cell-top t-pwr">16 A</div><div class="cell-body"><div class="vtext">Liesi</div></div><span class="cell-num">10</span></div>
+          <div class="cell d1"><div class="cell-top t-pwr">16 A</div><div class="cell-body"><div class="vtext">Liesi</div></div><span class="cell-num">11</span></div>
+          <div class="cell d1"><div class="cell-top t-pwr">16 A</div><div class="cell-body"><div class="vtext">Liesi</div></div><span class="cell-num">12</span></div>
+          <div class="cell d1"><div class="cell-top t-16a">16 A</div><div class="cell-body"><div class="vtext">Pistorasia,<br/>PPK</div></div><span class="cell-num">13</span></div>
+        </div>
+      </div>
+
+      <!-- RYHMÄ 3 (VVS): DIN 1..13 -->
+      <div class="strip-wrap">
+        <div class="strip-meta" style="width: 230.1mm;">
+          <span>RYHMÄ 3 (VVS) — Osa A (1–13 / 21 DIN)</span>
+          <span>Jatkuu sivulla 2 →</span>
+        </div>
+        <div class="strip">
+          <div class="cell d1"><div class="cell-top t-16a">VVS</div><div class="cell-body"><div class="vtext">Pistorasia,<br/>IV-kone</div></div><span class="cell-num">1</span></div>
+          <div class="cell d1"><div class="cell-top t-blank"></div><div class="cell-body"></div><span class="cell-num">2</span></div>
+          <div class="cell d1"><div class="cell-top t-blank"></div><div class="cell-body"></div><span class="cell-num">3</span></div>
+          <div class="cell d1"><div class="cell-top t-pwr">Kiuas</div><div class="cell-body"><div class="vtext">Kiuas</div></div><span class="cell-num">4</span></div>
+          <div class="cell d1"><div class="cell-top t-pwr">Kiuas</div><div class="cell-body"><div class="vtext">Kiuas</div></div><span class="cell-num">5</span></div>
+          <div class="cell d1"><div class="cell-top t-pwr">Kiuas</div><div class="cell-body"><div class="vtext">Kiuas</div></div><span class="cell-num">6</span></div>
+          <div class="cell d4"><div class="cell-top t-vvs">VIKAVIRTASUOJA (4 DIN)</div><div class="cell-body"><div class="htext">VVS<span class="sub">Vikavirtasuojakytkin</span></div></div><span class="cell-num">7–10</span></div>
+          <div class="cell d1"><div class="cell-top t-vvs">VVS</div><div class="cell-body"><div class="vtext">Valaistus,<br/>Saunatilat</div></div><span class="cell-num">11</span></div>
+          <div class="cell d1"><div class="cell-top t-vvs">VVS</div><div class="cell-body"><div class="vtext">Pistorasiat,<br/>Ulko</div></div><span class="cell-num">12</span></div>
+          <div class="cell d1"><div class="cell-top t-vvs">VVS</div><div class="cell-body"><div class="vtext">Pistorasiat,<br/>Autolämm.</div></div><span class="cell-num">13</span></div>
+        </div>
+      </div>
+
+      <!-- RYHMÄ 4: DIN 1..13 -->
+      <div class="strip-wrap">
+        <div class="strip-meta" style="width: 230.1mm;">
+          <span>RYHMÄ 4 — Osa A (1–13 / 21 DIN)</span>
+          <span>Jatkuu sivulla 2 →</span>
+        </div>
+        <div class="strip">
+          <div class="cell d4"><div class="cell-top t-pwr">3 × 16 A · 4 DIN</div><div class="cell-body"><div class="htext">VILP 3×16 A<span class="sub">Ilma-vesilämpöpumppu</span></div></div><span class="cell-num">1–4</span></div>
+          <div class="cell d3"><div class="cell-top t-ctrl">3 DIN</div><div class="cell-body"><div class="htext">Kontaktori,<br/>Kiuas</div></div><span class="cell-num">5–7</span></div>
+          <div class="cell d1"><div class="cell-top t-ctrl">Ohj.</div><div class="cell-body"><div class="vtext">Kiuas,<br/>Ohjaus</div></div><span class="cell-num">8</span></div>
+          <div class="cell d1"><div class="cell-top t-ctrl">Ohj.</div><div class="cell-body"><div class="vtext">Ulkovalot,<br/>Ohjaus</div></div><span class="cell-num">9</span></div>
+          <div class="cell d1"><div class="cell-top t-ctrl">Ohj.</div><div class="cell-body"><div class="vtext sm">LV-varaaja,<br/>Lisäv. ohjaus</div></div><span class="cell-num">10</span></div>
+          <div class="cell d1"><div class="cell-top t-blank"></div><div class="cell-body"></div><span class="cell-num">11</span></div>
+          <div class="cell d1"><div class="cell-top t-blank"></div><div class="cell-body"></div><span class="cell-num">12</span></div>
+          <div class="cell d1"><div class="cell-top t-blank"></div><div class="cell-body"></div><span class="cell-num">13</span></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="ruler-bar">
+      <div class="ruler-box"><span class="ruler-100"></span></div>
+      <span>Sivu 1 / 2 · Tulosta 100 % koossa (ei sovitusta)</span>
+    </div>
+  </div>
+
+  <!-- ═══════════════════════════════════════════════════════════════════════ -->
+  <!-- SIVU 2: OSA B (DIN 14–21 · leveys 8 × 17,7 mm = 141,6 mm · kork. 40 mm) -->
+  <!-- ═══════════════════════════════════════════════════════════════════════ -->
+  <div class="page">
+    <div class="page-header">
+      <strong>SÄHKÖPÄÄKESKUS · RYHMÄMERKINNÄT — OSA B (DIN 14–21)</strong>
+      <span>1 DIN = 17,7 × 40,0 mm · Osa B leveys 141,6 mm (yhteensä 21 DIN = 371,7 mm)</span>
+    </div>
+
+    <div class="strips-col">
+      <!-- RYHMÄ 1 (10A): DIN 14..21 -->
+      <div class="strip-wrap">
+        <div class="strip-meta" style="width: 141.6mm;">
+          <span>← RYHMÄ 1 (10 A) — Osa B (14–21 / 21 DIN)</span>
+        </div>
+        <div class="strip">
+          <div class="cell d1"><div class="cell-top t-10a">10 A</div><div class="cell-body"><div class="vtext sm">Valaistus,<br/>2 kr. MH6 + TH</div></div><span class="cell-num">14</span></div>
+          <div class="cell d1"><div class="cell-top t-10a">10 A</div><div class="cell-body"><div class="vtext">Valaistus,<br/>Ulkovalot</div></div><span class="cell-num">15</span></div>
+          <div class="cell d1"><div class="cell-top t-blank"></div><div class="cell-body"></div><span class="cell-num">16</span></div>
+          <div class="cell d1"><div class="cell-top t-blank"></div><div class="cell-body"></div><span class="cell-num">17</span></div>
+          <div class="cell d1 is-inv"><div class="cell-top t-25a">25 A ⚡</div><div class="cell-body"><div class="vtext sm">25A Akku-<br/>invertteri</div></div><span class="cell-num">18</span></div>
+          <div class="cell d1"><div class="cell-top t-blank"></div><div class="cell-body"></div><span class="cell-num">19</span></div>
+          <div class="cell d1"><div class="cell-top t-blank"></div><div class="cell-body"></div><span class="cell-num">20</span></div>
+          <div class="cell d1"><div class="cell-top t-blank"></div><div class="cell-body"></div><span class="cell-num">21</span></div>
+        </div>
+      </div>
+
+      <!-- RYHMÄ 2 (16A): DIN 14..21 -->
+      <div class="strip-wrap">
+        <div class="strip-meta" style="width: 141.6mm;">
+          <span>← RYHMÄ 2 (16 A) — Osa B (14–21 / 21 DIN)</span>
+        </div>
+        <div class="strip">
+          <div class="cell d1"><div class="cell-top t-16a">16 A</div><div class="cell-body"><div class="vtext">Pistorasia,<br/>KK</div></div><span class="cell-num">14</span></div>
+          <div class="cell d1"><div class="cell-top t-16a">16 A</div><div class="cell-body"><div class="vtext">Pistorasia,<br/>PPK</div></div><span class="cell-num">15</span></div>
+          <div class="cell d1"><div class="cell-top t-16a">16 A</div><div class="cell-body"><div class="vtext">Pistorasiat,<br/>KHH</div></div><span class="cell-num">16</span></div>
+          <div class="cell d1"><div class="cell-top t-16a">16 A</div><div class="cell-body"><div class="vtext">Pistorasia,<br/>APK</div></div><span class="cell-num">17</span></div>
+          <div class="cell d1"><div class="cell-top t-16a">16 A</div><div class="cell-body"><div class="vtext sm">Pistorasia,<br/>Keit. Työpöytä</div></div><span class="cell-num">18</span></div>
+          <div class="cell d1"><div class="cell-top t-16a">16 A</div><div class="cell-body"><div class="vtext">Pistorasiat,<br/>Keittiö</div></div><span class="cell-num">19</span></div>
+          <div class="cell d1"><div class="cell-top t-16a">16 A</div><div class="cell-body"><div class="vtext">Pistorasiat,<br/>Autotalli</div></div><span class="cell-num">20</span></div>
+          <div class="cell d1"><div class="cell-top t-blank"></div><div class="cell-body"></div><span class="cell-num">21</span></div>
+        </div>
+      </div>
+
+      <!-- RYHMÄ 3 (VVS): DIN 14..21 -->
+      <div class="strip-wrap">
+        <div class="strip-meta" style="width: 141.6mm;">
+          <span>← RYHMÄ 3 (VVS) — Osa B (14–21 / 21 DIN)</span>
+        </div>
+        <div class="strip">
+          <div class="cell d4"><div class="cell-top t-pwr">3-VAIHE · 4 DIN</div><div class="cell-body"><div class="htext">Voimavirta-<br/>pistorasiat</div></div><span class="cell-num">14–17</span></div>
+          <div class="cell d1"><div class="cell-top t-blank"></div><div class="cell-body"></div><span class="cell-num">18</span></div>
+          <div class="cell d1"><div class="cell-top t-blank"></div><div class="cell-body"></div><span class="cell-num">19</span></div>
+          <div class="cell d1"><div class="cell-top t-blank"></div><div class="cell-body"></div><span class="cell-num">20</span></div>
+          <div class="cell d1"><div class="cell-top t-blank"></div><div class="cell-body"></div><span class="cell-num">21</span></div>
+        </div>
+      </div>
+
+      <!-- RYHMÄ 4: DIN 14..21 -->
+      <div class="strip-wrap">
+        <div class="strip-meta" style="width: 141.6mm;">
+          <span>← RYHMÄ 4 — Osa B (14–21 / 21 DIN)</span>
+        </div>
+        <div class="strip">
+          <div class="cell d1"><div class="cell-top t-blank"></div><div class="cell-body"></div><span class="cell-num">14</span></div>
+          <div class="cell d1"><div class="cell-top t-blank"></div><div class="cell-body"></div><span class="cell-num">15</span></div>
+          <div class="cell d1"><div class="cell-top t-blank"></div><div class="cell-body"></div><span class="cell-num">16</span></div>
+          <div class="cell d1"><div class="cell-top t-blank"></div><div class="cell-body"></div><span class="cell-num">17</span></div>
+          <div class="cell d1"><div class="cell-top t-blank"></div><div class="cell-body"></div><span class="cell-num">18</span></div>
+          <div class="cell d1"><div class="cell-top t-blank"></div><div class="cell-body"></div><span class="cell-num">19</span></div>
+          <div class="cell d1"><div class="cell-top t-blank"></div><div class="cell-body"></div><span class="cell-num">20</span></div>
+          <div class="cell d1"><div class="cell-top t-blank"></div><div class="cell-body"></div><span class="cell-num">21</span></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="ruler-bar">
+      <div class="ruler-box"><span class="ruler-100"></span></div>
+      <span>Sivu 2 / 2 · Tulosta 100 % koossa (ei sovitusta)</span>
+    </div>
+  </div>
+
+</body>
+</html>
