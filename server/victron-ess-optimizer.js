@@ -618,6 +618,11 @@ function computePlan() {
   // slots never gain an artificial advantage over cheaper 15m official Nord Pool slots.
   const prevLiveAction = lastPlan?.currentDirective?.action || null;
   const SWITCH_PENALTY_CENTS = 1.2;
+  // Uncertainty margin for speculative wind-forecast slots vs confirmed Nord Pool prices:
+  // Never defer a guaranteed official discharge to an uncertain forecast day for < 1.2 snt/kWh,
+  // and prefer confirmed official night charging over an uncertain forecast night by 0.6 snt/kWh.
+  const FORECAST_DISCHARGE_DISCOUNT_CENTS = 1.2;
+  const FORECAST_CHARGE_PENALTY_CENTS = 0.6;
 
   // Backward induction: t = T - 1 down to 0
   for (let t = T - 1; t >= 0; t--) {
@@ -639,8 +644,10 @@ function computePlan() {
       sellC > 0;
     const canSelfConsume = slot.spotWithVatCents >= cfg.minDischargeSpotCents;
 
-    // Subtle preference for charging during night window (tie-breaker on top of night transfer savings)
-    const chargeEffectiveBuyC = slot.isNight ? buyC - nightBonusCents : buyC;
+    // Subtle preference for charging during night window + uncertainty penalty for speculative forecast slots
+    const chargeEffectiveBuyC =
+      (slot.isNight ? buyC - nightBonusCents : buyC) + (slot.isForecast ? FORECAST_CHARGE_PENALTY_CENTS : 0);
+    const dischargeForecastDiscountC = slot.isForecast ? FORECAST_DISCHARGE_DISCOUNT_CENTS : 0;
     const dpNext = dp[t + 1];
     const dpCurr = dp[t];
     const choiceCurr = choice[t];
@@ -715,7 +722,7 @@ function computePlan() {
             if (exportKwh > slotMaxFeedInKwh + 0.05) continue;
 
             const realStepCost = remainingLoadKwh * buyC - exportKwh * sellC;
-            const optStepCost = realStepCost + dischargedBattKwh * halfWear;
+            const optStepCost = realStepCost + dischargedBattKwh * halfWear + acOutputKwh * dischargeForecastDiscountC;
             const total = optStepCost + dpNext[nextBase + ACT_FEED];
             if (total < bestCostByAct[ACT_FEED]) {
               bestCostByAct[ACT_FEED] = total;
@@ -736,7 +743,7 @@ function computePlan() {
             if (!canSelfConsume) continue;
             if (selfConsumeKwh < 0.15 * slotHours) continue;
             const realStepCost = remainingLoadKwh * buyC;
-            const optStepCost = realStepCost + dischargedBattKwh * halfWear;
+            const optStepCost = realStepCost + dischargedBattKwh * halfWear + selfConsumeKwh * dischargeForecastDiscountC;
             const total = optStepCost + dpNext[nextBase + ACT_SELF];
             if (total < bestCostByAct[ACT_SELF]) {
               bestCostByAct[ACT_SELF] = total;
