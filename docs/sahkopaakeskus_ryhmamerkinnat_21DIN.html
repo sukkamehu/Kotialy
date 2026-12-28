@@ -160,6 +160,21 @@
       color: #999999;
       font-weight: 600;
     }
+    .phase-tag {
+      position: absolute;
+      bottom: 0.5mm;
+      left: 0.8mm;
+      font-size: 5.6pt;
+      font-weight: 800;
+      padding: 0.25mm 1mm;
+      border-radius: 0.6mm;
+      line-height: 1.1;
+      letter-spacing: 0.1px;
+    }
+    .p-l1 { background: #92400E; color: #FFFFFF; }
+    .p-l2 { background: #111827; color: #FFFFFF; }
+    .p-l3 { background: #64748B; color: #FFFFFF; }
+    .p-3p { background: #334155; color: #FFFFFF; }
     .ruler-bar {
       display: flex;
       align-items: center;
@@ -215,19 +230,19 @@
           <span>✂ Leikkaa reunoja pitkin · Jatkuu sivulla 2 →</span>
         </div>
         <div class="strip">
-          <div class="cell d1"><div class="cell-top t-10a">10 A</div><div class="cell-body"><div class="vtext">Liesituuletin</div></div><span class="cell-num">1</span></div>
-          <div class="cell d1"><div class="cell-top t-10a">10 A</div><div class="cell-body"><div class="vtext">Pistorasia,<br/>autotalli</div></div><span class="cell-num">2</span></div>
-          <div class="cell d1"><div class="cell-top t-10a">10 A</div><div class="cell-body"><div class="vtext">Varaaja,<br/>lisävastus</div></div><span class="cell-num">3</span></div>
-          <div class="cell d1"><div class="cell-top t-10a">10 A</div><div class="cell-body"><div class="vtext">Valaistus,<br/>MH1</div></div><span class="cell-num">4</span></div>
-          <div class="cell d1"><div class="cell-top t-10a">10 A</div><div class="cell-body"><div class="vtext">Valaistus,<br/>Keittiö</div></div><span class="cell-num">5</span></div>
-          <div class="cell d1"><div class="cell-top t-10a">10 A</div><div class="cell-body"><div class="vtext">Valaistus,<br/>MH2</div></div><span class="cell-num">6</span></div>
-          <div class="cell d1"><div class="cell-top t-10a">10 A</div><div class="cell-body"><div class="vtext">Valaistus,<br/>Olohuone</div></div><span class="cell-num">7</span></div>
-          <div class="cell d1"><div class="cell-top t-10a">10 A</div><div class="cell-body"><div class="vtext sm">Valaistus,<br/>KHH + Tuulikaappi</div></div><span class="cell-num">8</span></div>
-          <div class="cell d1"><div class="cell-top t-10a">10 A</div><div class="cell-body"><div class="vtext">Valaistus,<br/>Eteinen</div></div><span class="cell-num">9</span></div>
-          <div class="cell d1"><div class="cell-top t-10a">10 A</div><div class="cell-body"><div class="vtext sm">Valaistus,<br/>Tekninen tila</div></div><span class="cell-num">10</span></div>
-          <div class="cell d1"><div class="cell-top t-10a">10 A</div><div class="cell-body"><div class="vtext">Valaistus,<br/>2 kr. aula</div></div><span class="cell-num">11</span></div>
-          <div class="cell d1"><div class="cell-top t-10a">10 A</div><div class="cell-body"><div class="vtext">Valaistus,<br/>AT + Varasto</div></div><span class="cell-num">12</span></div>
-          <div class="cell d1"><div class="cell-top t-10a">10 A</div><div class="cell-body"><div class="vtext sm">Valaistus,<br/>2 kr. MH4–5</div></div><span class="cell-num">13</span></div>
+          <div class="cell d1"><div class="cell-top t-10a">10 A</div><div class="cell-body"><div class="vtext">Liesituuletin</div></div><span class="phase-tag p-l1">L1</span><span class="cell-num">1</span></div>
+          <div class="cell d1"><div class="cell-top t-10a">10 A</div><div class="cell-body"><div class="vtext">Pistorasia,<br/>autotalli</div></div><span class="phase-tag p-l2">L2</span><span class="cell-num">2</span></div>
+          <div class="cell d1"><div class="cell-top t-10a">10 A</div><div class="cell-body"><div class="vtext">Varaaja,<br/>lisävastus</div></div><span class="phase-tag p-l3">L3</span><span class="cell-num">3</span></div>
+          <div class="cell d1"><div class="cell-top t-10a">10 A</div><div class="cell-body"><div class="vtext">Valaistus,<br/>MH1</div></div><span class="phase-tag p-l1">L1</span><span class="cell-num">4</span></div>
+          <div class="cell d1"><div class="cell-top t-10a">10 A</div><div class="cell-body"><div class="vtext">Valaistus,<br/>Keittiö</div></div><span class="phase-tag p-l2">L2</span><span class="cell-num">5</span></div>
+          <div class="cell d1"><div class="cell-top t-10a">10 A</div><div class="cell-body"><div class="vtext">Valaistus,<br/>MH2</div></div><span class="phase-tag p-l3">L3</span><span class="cell-num">6</span></div>
+          <div class="cell d1"><div class="cell-top t-10a">10 A</div><div class="cell-body"><div class="vtext">Valaistus,<br/>Olohuone</div></div><span class="phase-tag p-l1">L1</span><span class="cell-num">7</span></div>
+          <div class="cell d1"><div class="cell-top t-10a">10 A</div><div class="cell-body"><div class="vtext sm">Valaistus,<br/>KHH + Tuulikaappi</div></div><span class="phase-tag p-l2">L2</span><span class="cell-num">8</span></div>
+          <div class="cell d1"><div class="cell-top t-10a">10 A</div><div class="cell-body"><div class="vtext">Valaistus,<br/>Eteinen</div></div><span class="phase-tag p-l3">L3</span><span class="cell-num">9</span></div>
+          <div class="cell d1"><div class="cell-top t-10a">10 A</div><div class="cell-body"><div class="vtext sm">Valaistus,<br/>Tekninen tila</div></div><span class="phase-tag p-l1">L1</span><span class="cell-num">10</span></div>
+          <div class="cell d1"><div class="cell-top t-10a">10 A</div><div class="cell-body"><div class="vtext">Valaistus,<br/>2 kr. aula</div></div><span class="phase-tag p-l2">L2</span><span class="cell-num">11</span></div>
+          <div class="cell d1"><div class="cell-top t-10a">10 A</div><div class="cell-body"><div class="vtext">Valaistus,<br/>AT + Varasto</div></div><span class="phase-tag p-l3">L3</span><span class="cell-num">12</span></div>
+          <div class="cell d1"><div class="cell-top t-10a">10 A</div><div class="cell-body"><div class="vtext sm">Valaistus,<br/>2 kr. MH4–5</div></div><span class="phase-tag p-l1">L1</span><span class="cell-num">13</span></div>
         </div>
       </div>
 
@@ -238,19 +253,19 @@
           <span>Jatkuu sivulla 2 →</span>
         </div>
         <div class="strip">
-          <div class="cell d1"><div class="cell-top t-16a">16 A</div><div class="cell-body"><div class="vtext sm">Tekninen tila,<br/>PR ohjaus</div></div><span class="cell-num">1</span></div>
+          <div class="cell d1"><div class="cell-top t-16a">16 A</div><div class="cell-body"><div class="vtext sm">Tekninen tila,<br/>PR ohjaus</div></div><span class="phase-tag p-l1">L1</span><span class="cell-num">1</span></div>
           <div class="cell d1"><div class="cell-top t-blank"></div><div class="cell-body"></div><span class="cell-num">2</span></div>
           <div class="cell d1"><div class="cell-top t-blank"></div><div class="cell-body"></div><span class="cell-num">3</span></div>
           <div class="cell d1"><div class="cell-top t-blank"></div><div class="cell-body"></div><span class="cell-num">4</span></div>
           <div class="cell d1"><div class="cell-top t-blank"></div><div class="cell-body"></div><span class="cell-num">5</span></div>
           <div class="cell d1"><div class="cell-top t-blank"></div><div class="cell-body"></div><span class="cell-num">6</span></div>
-          <div class="cell d1"><div class="cell-top t-16a">16 A</div><div class="cell-body"><div class="vtext sm">Ilmalämpö-<br/>pumput</div></div><span class="cell-num">7</span></div>
+          <div class="cell d1"><div class="cell-top t-16a">16 A</div><div class="cell-body"><div class="vtext sm">Ilmalämpö-<br/>pumput</div></div><span class="phase-tag p-l1">L1</span><span class="cell-num">7</span></div>
           <div class="cell d1"><div class="cell-top t-blank"></div><div class="cell-body"></div><span class="cell-num">8</span></div>
           <div class="cell d1"><div class="cell-top t-blank"></div><div class="cell-body"></div><span class="cell-num">9</span></div>
-          <div class="cell d1"><div class="cell-top t-pwr">16 A</div><div class="cell-body"><div class="vtext">Liesi</div></div><span class="cell-num">10</span></div>
-          <div class="cell d1"><div class="cell-top t-pwr">16 A</div><div class="cell-body"><div class="vtext">Liesi</div></div><span class="cell-num">11</span></div>
-          <div class="cell d1"><div class="cell-top t-pwr">16 A</div><div class="cell-body"><div class="vtext">Liesi</div></div><span class="cell-num">12</span></div>
-          <div class="cell d1"><div class="cell-top t-16a">16 A</div><div class="cell-body"><div class="vtext">Pistorasia,<br/>PPK</div></div><span class="cell-num">13</span></div>
+          <div class="cell d1"><div class="cell-top t-pwr">16 A</div><div class="cell-body"><div class="vtext">Liesi</div></div><span class="phase-tag p-l1">L1</span><span class="cell-num">10</span></div>
+          <div class="cell d1"><div class="cell-top t-pwr">16 A</div><div class="cell-body"><div class="vtext">Liesi</div></div><span class="phase-tag p-l2">L2</span><span class="cell-num">11</span></div>
+          <div class="cell d1"><div class="cell-top t-pwr">16 A</div><div class="cell-body"><div class="vtext">Liesi</div></div><span class="phase-tag p-l3">L3</span><span class="cell-num">12</span></div>
+          <div class="cell d1"><div class="cell-top t-16a">16 A</div><div class="cell-body"><div class="vtext">Pistorasia,<br/>PPK</div></div><span class="phase-tag p-l1">L1</span><span class="cell-num">13</span></div>
         </div>
       </div>
 
@@ -261,16 +276,16 @@
           <span>Jatkuu sivulla 2 →</span>
         </div>
         <div class="strip">
-          <div class="cell d1"><div class="cell-top t-16a">VVS</div><div class="cell-body"><div class="vtext">Pistorasia,<br/>IV-kone</div></div><span class="cell-num">1</span></div>
+          <div class="cell d1"><div class="cell-top t-16a">VVS</div><div class="cell-body"><div class="vtext">Pistorasia,<br/>IV-kone</div></div><span class="phase-tag p-l1">L1</span><span class="cell-num">1</span></div>
           <div class="cell d1"><div class="cell-top t-blank"></div><div class="cell-body"></div><span class="cell-num">2</span></div>
           <div class="cell d1"><div class="cell-top t-blank"></div><div class="cell-body"></div><span class="cell-num">3</span></div>
-          <div class="cell d1"><div class="cell-top t-pwr">Kiuas</div><div class="cell-body"><div class="vtext">Kiuas</div></div><span class="cell-num">4</span></div>
-          <div class="cell d1"><div class="cell-top t-pwr">Kiuas</div><div class="cell-body"><div class="vtext">Kiuas</div></div><span class="cell-num">5</span></div>
-          <div class="cell d1"><div class="cell-top t-pwr">Kiuas</div><div class="cell-body"><div class="vtext">Kiuas</div></div><span class="cell-num">6</span></div>
-          <div class="cell d4"><div class="cell-top t-vvs">VIKAVIRTASUOJA (4 DIN)</div><div class="cell-body"><div class="htext">VVS<span class="sub">Vikavirtasuojakytkin</span></div></div><span class="cell-num">7–10</span></div>
-          <div class="cell d1"><div class="cell-top t-vvs">VVS</div><div class="cell-body"><div class="vtext">Valaistus,<br/>Saunatilat</div></div><span class="cell-num">11</span></div>
-          <div class="cell d1"><div class="cell-top t-vvs">VVS</div><div class="cell-body"><div class="vtext">Pistorasiat,<br/>Ulko</div></div><span class="cell-num">12</span></div>
-          <div class="cell d1"><div class="cell-top t-vvs">VVS</div><div class="cell-body"><div class="vtext">Pistorasiat,<br/>Autolämm.</div></div><span class="cell-num">13</span></div>
+          <div class="cell d1"><div class="cell-top t-pwr">Kiuas</div><div class="cell-body"><div class="vtext">Kiuas</div></div><span class="phase-tag p-l1">L1</span><span class="cell-num">4</span></div>
+          <div class="cell d1"><div class="cell-top t-pwr">Kiuas</div><div class="cell-body"><div class="vtext">Kiuas</div></div><span class="phase-tag p-l2">L2</span><span class="cell-num">5</span></div>
+          <div class="cell d1"><div class="cell-top t-pwr">Kiuas</div><div class="cell-body"><div class="vtext">Kiuas</div></div><span class="phase-tag p-l3">L3</span><span class="cell-num">6</span></div>
+          <div class="cell d4"><div class="cell-top t-vvs">VIKAVIRTASUOJA (4 DIN)</div><div class="cell-body"><div class="htext">VVS<span class="sub">Vikavirtasuojakytkin</span></div></div><span class="phase-tag p-3p">L1–L3 + N</span><span class="cell-num">7–10</span></div>
+          <div class="cell d1"><div class="cell-top t-vvs">VVS</div><div class="cell-body"><div class="vtext">Valaistus,<br/>Saunatilat</div></div><span class="phase-tag p-l1">L1</span><span class="cell-num">11</span></div>
+          <div class="cell d1"><div class="cell-top t-vvs">VVS</div><div class="cell-body"><div class="vtext">Pistorasiat,<br/>Ulko</div></div><span class="phase-tag p-l2">L2</span><span class="cell-num">12</span></div>
+          <div class="cell d1"><div class="cell-top t-vvs">VVS</div><div class="cell-body"><div class="vtext">Pistorasiat,<br/>Autolämm.</div></div><span class="phase-tag p-l3">L3</span><span class="cell-num">13</span></div>
         </div>
       </div>
 
@@ -281,8 +296,8 @@
           <span>Jatkuu sivulla 2 →</span>
         </div>
         <div class="strip">
-          <div class="cell d4"><div class="cell-top t-pwr">3 × 16 A · 4 DIN</div><div class="cell-body"><div class="htext">VILP 3×16 A<span class="sub">Ilma-vesilämpöpumppu</span></div></div><span class="cell-num">1–4</span></div>
-          <div class="cell d3"><div class="cell-top t-ctrl">3 DIN</div><div class="cell-body"><div class="htext">Kontaktori,<br/>Kiuas</div></div><span class="cell-num">5–7</span></div>
+          <div class="cell d4"><div class="cell-top t-pwr">3 × 16 A · 4 DIN</div><div class="cell-body"><div class="htext">VILP 3×16 A<span class="sub">Ilma-vesilämpöpumppu</span></div></div><span class="phase-tag p-3p">L1–L3 + N</span><span class="cell-num">1–4</span></div>
+          <div class="cell d3"><div class="cell-top t-ctrl">3 DIN</div><div class="cell-body"><div class="htext">Kontaktori,<br/>Kiuas</div></div><span class="phase-tag p-3p">L1–L3</span><span class="cell-num">5–7</span></div>
           <div class="cell d1"><div class="cell-top t-ctrl">Ohj.</div><div class="cell-body"><div class="vtext">Kiuas,<br/>Ohjaus</div></div><span class="cell-num">8</span></div>
           <div class="cell d1"><div class="cell-top t-ctrl">Ohj.</div><div class="cell-body"><div class="vtext">Ulkovalot,<br/>Ohjaus</div></div><span class="cell-num">9</span></div>
           <div class="cell d1"><div class="cell-top t-ctrl">Ohj.</div><div class="cell-body"><div class="vtext sm">LV-varaaja,<br/>Lisäv. ohjaus</div></div><span class="cell-num">10</span></div>
@@ -315,11 +330,11 @@
           <span>← RYHMÄ 1 (10 A) — Osa B (14–21 / 21 DIN)</span>
         </div>
         <div class="strip">
-          <div class="cell d1"><div class="cell-top t-10a">10 A</div><div class="cell-body"><div class="vtext sm">Valaistus,<br/>2 kr. MH6 + TH</div></div><span class="cell-num">14</span></div>
-          <div class="cell d1"><div class="cell-top t-10a">10 A</div><div class="cell-body"><div class="vtext">Valaistus,<br/>Ulkovalot</div></div><span class="cell-num">15</span></div>
+          <div class="cell d1"><div class="cell-top t-10a">10 A</div><div class="cell-body"><div class="vtext sm">Valaistus,<br/>2 kr. MH6 + TH</div></div><span class="phase-tag p-l2">L2</span><span class="cell-num">14</span></div>
+          <div class="cell d1"><div class="cell-top t-10a">10 A</div><div class="cell-body"><div class="vtext">Valaistus,<br/>Ulkovalot</div></div><span class="phase-tag p-l3">L3</span><span class="cell-num">15</span></div>
           <div class="cell d1"><div class="cell-top t-blank"></div><div class="cell-body"></div><span class="cell-num">16</span></div>
           <div class="cell d1"><div class="cell-top t-blank"></div><div class="cell-body"></div><span class="cell-num">17</span></div>
-          <div class="cell d1 is-inv"><div class="cell-top t-25a">25 A ⚡</div><div class="cell-body"><div class="vtext sm">25A Akku-<br/>invertteri</div></div><span class="cell-num">18</span></div>
+          <div class="cell d1 is-inv"><div class="cell-top t-25a">25 A ⚡</div><div class="cell-body"><div class="vtext sm">25A Akku-<br/>invertteri</div></div><span class="phase-tag p-l1">L1</span><span class="cell-num">18</span></div>
           <div class="cell d1"><div class="cell-top t-blank"></div><div class="cell-body"></div><span class="cell-num">19</span></div>
           <div class="cell d1"><div class="cell-top t-blank"></div><div class="cell-body"></div><span class="cell-num">20</span></div>
           <div class="cell d1"><div class="cell-top t-blank"></div><div class="cell-body"></div><span class="cell-num">21</span></div>
@@ -332,13 +347,13 @@
           <span>← RYHMÄ 2 (16 A) — Osa B (14–21 / 21 DIN)</span>
         </div>
         <div class="strip">
-          <div class="cell d1"><div class="cell-top t-16a">16 A</div><div class="cell-body"><div class="vtext">Pistorasia,<br/>KK</div></div><span class="cell-num">14</span></div>
-          <div class="cell d1"><div class="cell-top t-16a">16 A</div><div class="cell-body"><div class="vtext">Pistorasia,<br/>PPK</div></div><span class="cell-num">15</span></div>
-          <div class="cell d1"><div class="cell-top t-16a">16 A</div><div class="cell-body"><div class="vtext">Pistorasiat,<br/>KHH</div></div><span class="cell-num">16</span></div>
-          <div class="cell d1"><div class="cell-top t-16a">16 A</div><div class="cell-body"><div class="vtext">Pistorasia,<br/>APK</div></div><span class="cell-num">17</span></div>
-          <div class="cell d1"><div class="cell-top t-16a">16 A</div><div class="cell-body"><div class="vtext sm">Pistorasia,<br/>Keit. Työpöytä</div></div><span class="cell-num">18</span></div>
-          <div class="cell d1"><div class="cell-top t-16a">16 A</div><div class="cell-body"><div class="vtext">Pistorasiat,<br/>Keittiö</div></div><span class="cell-num">19</span></div>
-          <div class="cell d1"><div class="cell-top t-16a">16 A</div><div class="cell-body"><div class="vtext">Pistorasiat,<br/>Autotalli</div></div><span class="cell-num">20</span></div>
+          <div class="cell d1"><div class="cell-top t-16a">16 A</div><div class="cell-body"><div class="vtext">Pistorasia,<br/>KK</div></div><span class="phase-tag p-l2">L2</span><span class="cell-num">14</span></div>
+          <div class="cell d1"><div class="cell-top t-16a">16 A</div><div class="cell-body"><div class="vtext">Pistorasia,<br/>PPK</div></div><span class="phase-tag p-l3">L3</span><span class="cell-num">15</span></div>
+          <div class="cell d1"><div class="cell-top t-16a">16 A</div><div class="cell-body"><div class="vtext">Pistorasiat,<br/>KHH</div></div><span class="phase-tag p-l1">L1</span><span class="cell-num">16</span></div>
+          <div class="cell d1"><div class="cell-top t-16a">16 A</div><div class="cell-body"><div class="vtext">Pistorasia,<br/>APK</div></div><span class="phase-tag p-l2">L2</span><span class="cell-num">17</span></div>
+          <div class="cell d1"><div class="cell-top t-16a">16 A</div><div class="cell-body"><div class="vtext sm">Pistorasia,<br/>Keit. Työpöytä</div></div><span class="phase-tag p-l3">L3</span><span class="cell-num">18</span></div>
+          <div class="cell d1"><div class="cell-top t-16a">16 A</div><div class="cell-body"><div class="vtext">Pistorasiat,<br/>Keittiö</div></div><span class="phase-tag p-l1">L1</span><span class="cell-num">19</span></div>
+          <div class="cell d1"><div class="cell-top t-16a">16 A</div><div class="cell-body"><div class="vtext">Pistorasiat,<br/>Autotalli</div></div><span class="phase-tag p-l2">L2</span><span class="cell-num">20</span></div>
           <div class="cell d1"><div class="cell-top t-blank"></div><div class="cell-body"></div><span class="cell-num">21</span></div>
         </div>
       </div>
@@ -349,7 +364,7 @@
           <span>← RYHMÄ 3 (VVS) — Osa B (14–21 / 21 DIN)</span>
         </div>
         <div class="strip">
-          <div class="cell d4"><div class="cell-top t-pwr">3-VAIHE · 4 DIN</div><div class="cell-body"><div class="htext">Voimavirta-<br/>pistorasiat</div></div><span class="cell-num">14–17</span></div>
+          <div class="cell d4"><div class="cell-top t-pwr">3-VAIHE · 4 DIN</div><div class="cell-body"><div class="htext">Voimavirta-<br/>pistorasiat</div></div><span class="phase-tag p-3p">L1–L3 + N</span><span class="cell-num">14–17</span></div>
           <div class="cell d1"><div class="cell-top t-blank"></div><div class="cell-body"></div><span class="cell-num">18</span></div>
           <div class="cell d1"><div class="cell-top t-blank"></div><div class="cell-body"></div><span class="cell-num">19</span></div>
           <div class="cell d1"><div class="cell-top t-blank"></div><div class="cell-body"></div><span class="cell-num">20</span></div>
