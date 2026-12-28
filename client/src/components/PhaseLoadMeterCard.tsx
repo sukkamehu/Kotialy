@@ -129,7 +129,7 @@ export function PhaseLoadMeterCard() {
                 3-vaiheinen pääsulakemittari (3 × {data.maxFuseA} A · {data.maxConnectionKw} kW)
               </div>
               <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
-                Reaaliaikainen vaihekuormitus ja 7 pv huippuvirrat · Peak Shaving raja L1 ≥ 25 A / yht. ≥ 10 kW
+                Reaaliaikainen vaihekuormitus ja 7 pv huippuvirrat · Sulakesuojaus L1 ≥ 29 A / yht. ≥ 18 kW
               </div>
             </div>
           </div>
@@ -194,12 +194,12 @@ export function PhaseLoadMeterCard() {
                       transition: 'width 0.4s ease',
                     }}
                   />
-                  {/* 25 A reference line (~71% of 35A) */}
+                  {/* 29 A reference line (~83% of 35A) */}
                   <div
-                    title="25 A (Peak Shaving / turvaraja)"
+                    title="29 A (Peak Shaving / sulakesuojaraja)"
                     style={{
                       position: 'absolute',
-                      left: `${Math.round((25 / data.maxFuseA) * 100)}%`,
+                      left: `${Math.round((29 / data.maxFuseA) * 100)}%`,
                       top: 0,
                       bottom: 0,
                       width: 2,

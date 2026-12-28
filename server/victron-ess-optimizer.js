@@ -1017,8 +1017,8 @@ function computePlan() {
     fullState['tuya/sauna/switch']?.value === 'true';
 
   if (!manualOverride.active && !emergencyLock.active && victronStatus?.connected) {
-    const PEAK_SHAVE_TOTAL_W = 10000; // 10 kW 3-phase peak shaving threshold
-    const PEAK_SHAVE_L1_A = 25; // Safe margin below 35 A main fuse on L1
+    const PEAK_SHAVE_TOTAL_W = 18000; // 18 kW 3-phase fuse protection (3x35A = 24.15 kW)
+    const PEAK_SHAVE_L1_A = 29; // Safe margin below 35 A main fuse on L1
     const houseTotalW = Number(sys?.acConsumptionPower ?? grid?.power ?? 0);
     const l1CurrentA = Number(grid?.l1?.current ?? 0);
     const isPeakLoad = houseTotalW >= PEAK_SHAVE_TOTAL_W || l1CurrentA >= PEAK_SHAVE_L1_A;
