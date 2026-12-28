@@ -17,8 +17,11 @@ class TuyaLocalService {
     this.registerKnownDevice('bfee1ec43ebb997b0c12ru', '192.168.68.78', '3.5'); // Ulkovalot 2 (迷你MINI通断器1路)
     this.registerKnownDevice('bfb6ed442015162bc97kca', '192.168.68.58', '3.5'); // Kiertovesipumppu
     this.registerKnownDevice('bf48a78786f87488b4otcg', '192.168.68.62', '3.4'); // Energy+ Älypistorasia Home Connect IP20
+    this.registerKnownDevice('bf711b7007598a9ab8cmfm', '192.168.68.51', '3.5'); // Tuya Gateway
+    this.registerKnownDevice('bfefd134eb01593593vfd6', '192.168.68.76', '3.5'); // Kattovalo (1)
     this.registerKnownDevice('bf13f2d77b1ba3f1cfhv4h', '192.168.68.75', '3.5'); // Kattovalo 2 (Sauna)
     this.registerKnownDevice('bf40483433d60b29d5xfe5', '192.168.68.71', '3.5'); // Kattovalo 3 (Sauna)
+    this.registerKnownDevice('bf38f4ea3b7b50b33fzoax', '192.168.68.86', '3.5'); // Kattovalo 4
 
     this.loadKeys();
   }
