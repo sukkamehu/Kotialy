@@ -5,13 +5,14 @@ import { PanasonicSettingsCard } from './PanasonicSettingsCard';
 import { BatteryDiagramPage } from './BatteryDiagramPage';
 import { VictronBatteryView } from './VictronBatteryView';
 import { ApcStrategyPage } from './ApcStrategyPage';
+import { SolarPlanPage } from './SolarPlanPage';
 import { PageHeader } from './PageHeader';
 import { SubTabBar } from './SubTabBar';
 import { ErrorBoundary } from './ErrorBoundary';
 import { useVictron } from '../hooks/useVictron';
 import type { TrendTopicTarget } from './VariableTrendModal';
 
-export type TechnicalSubTab = 'victron' | 'apc' | 'hydraulics' | 'battery' | 'settings';
+export type TechnicalSubTab = 'victron' | 'apc' | 'hydraulics' | 'battery' | 'solar-plan' | 'settings';
 
 interface TechnicalAndSettingsPageProps {
   state: HeishamonState;
@@ -39,10 +40,11 @@ export const TechnicalAndSettingsPage: React.FC<TechnicalAndSettingsPageProps> =
       if (h.includes('setting') || h.includes('asetus')) return 'settings';
       if (h.includes('sahkokaavio')) return 'battery';
       if (h.includes('hydraulic')) return 'hydraulics';
+      if (h.includes('solar') || h.includes('aurinko')) return 'solar-plan';
     }
     try {
       const saved = localStorage.getItem(STORAGE_KEY) as TechnicalSubTab | null;
-      if (saved === 'victron' || saved === 'apc' || saved === 'hydraulics' || saved === 'battery' || saved === 'settings') {
+      if (saved === 'victron' || saved === 'apc' || saved === 'hydraulics' || saved === 'battery' || saved === 'solar-plan' || saved === 'settings') {
         return saved;
       }
     } catch {
@@ -88,6 +90,7 @@ export const TechnicalAndSettingsPage: React.FC<TechnicalAndSettingsPageProps> =
           { id: 'apc', label: 'APC-Strategia', icon: '⚡', accentColor: '#10b981' },
           { id: 'hydraulics', label: 'Hydraulikaavio', icon: '🛠️', accentColor: '#22d3ee' },
           { id: 'battery', label: 'Sähkö- ja akkukaavio', icon: '📐', accentColor: '#10b981' },
+          { id: 'solar-plan', label: 'Aurinkovoimala (Osto)', icon: '☀️', accentColor: '#facc15' },
           { id: 'settings', label: 'Asetusmuistio', icon: '⚙️', accentColor: '#c084fc' },
         ]}
       />
@@ -113,6 +116,12 @@ export const TechnicalAndSettingsPage: React.FC<TechnicalAndSettingsPageProps> =
       {subTab === 'battery' && (
         <ErrorBoundary>
           <BatteryDiagramPage />
+        </ErrorBoundary>
+      )}
+
+      {subTab === 'solar-plan' && (
+        <ErrorBoundary>
+          <SolarPlanPage />
         </ErrorBoundary>
       )}
 
