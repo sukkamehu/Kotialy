@@ -243,15 +243,31 @@ class RoborockService {
     if (!auto.alertOnError) return;
 
     const now = Date.now();
-    const cooldownMs = 60 * 60 * 1000;
+    const raw = db.getRoborockSettings ? db.getRoborockSettings() : {};
+    const helNow = getHelsinkiNow();
+    const quiet = isInQuietHours(helNow.minutesOfDay, auto.quietStart || '22:00', auto.quietEnd || '08:00');
 
-    if (status.errorCode && status.errorCode > 0) {
-      const key = `err_${status.errorCode}`;
-      if ((now - (this.lastAlertKeys.get(key) || 0)) > cooldownMs) {
-        this.lastAlertKeys.set(key, now);
+    // 1. Vacuum runtime error (e.g. stuck, brush jammed): immediate on new error, then max once per 6h (outside quiet hours)
+    const errCode = Number(status.errorCode) || 0;
+    const prevErrCode = Number(raw.alert_err_code) || 0;
+    const lastErrTs = Number(raw.alert_err_last_ts) || 0;
+    const ERR_REMINDER_MS = 6 * 60 * 60 * 1000;
+
+    if (errCode <= 0) {
+      if (prevErrCode > 0 && db.updateRoborockSetting) {
+        db.updateRoborockSetting('alert_err_code', '0');
+      }
+    } else {
+      const isNew = errCode !== prevErrCode;
+      const shouldSend = isNew || (!quiet && (now - lastErrTs) >= ERR_REMINDER_MS);
+      if (shouldSend) {
+        if (db.updateRoborockSetting) {
+          db.updateRoborockSetting('alert_err_code', String(errCode));
+          db.updateRoborockSetting('alert_err_last_ts', String(now));
+        }
         await notificationService.sendNotification({
           title: '🤖 Roborock-imuri tarvitsee apua',
-          body: status.errorFi || `Virhekoodi ${status.errorCode}`,
+          body: status.errorFi || `Virhekoodi ${errCode}`,
           severity: 'warning',
           type: 'roborock',
           url: '/#roborock',
@@ -259,13 +275,29 @@ class RoborockService {
       }
     }
 
-    if (status.dockErrorCode && status.dockErrorCode > 0) {
-      const key = `dock_${status.dockErrorCode}`;
-      if ((now - (this.lastAlertKeys.get(key) || 0)) > cooldownMs) {
-        this.lastAlertKeys.set(key, now);
+    // 2. Dock / tank maintenance (e.g. clean water empty, dirty water full, dust bag):
+    //    Persist state in DB so server restarts never re-spam.
+    //    Notify once when it first occurs (outside quiet hours), then at most once every 24h outside quiet hours.
+    const dockCode = Number(status.dockErrorCode) || 0;
+    const prevDockCode = Number(raw.alert_dock_code) || 0;
+    const lastDockTs = Number(raw.alert_dock_last_ts) || 0;
+    const DOCK_REMINDER_MS = 24 * 60 * 60 * 1000;
+
+    if (dockCode <= 0) {
+      if (prevDockCode > 0 && db.updateRoborockSetting) {
+        db.updateRoborockSetting('alert_dock_code', '0');
+      }
+    } else if (!quiet) {
+      const isNew = dockCode !== prevDockCode;
+      const shouldSend = isNew || (now - lastDockTs) >= DOCK_REMINDER_MS;
+      if (shouldSend) {
+        if (db.updateRoborockSetting) {
+          db.updateRoborockSetting('alert_dock_code', String(dockCode));
+          db.updateRoborockSetting('alert_dock_last_ts', String(now));
+        }
         await notificationService.sendNotification({
           title: '🤖 Roborock-telakka vaatii huoltoa',
-          body: status.dockErrorFi || `Telakkavirhe ${status.dockErrorCode}`,
+          body: status.dockErrorFi || `Telakkavirhe ${dockCode}`,
           severity: 'warning',
           type: 'roborock',
           url: '/#roborock',
