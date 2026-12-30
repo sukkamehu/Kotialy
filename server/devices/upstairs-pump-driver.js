@@ -209,7 +209,11 @@ class UpstairsPumpDriver {
         reason = 'Jumiutumissuoja: Päivittäinen huuhteluajo klo 13:00–13:05 (5 min)';
       }
       // B. Away / Vacation Mode: keep DHW circulation pump OFF to save ~100-200W continuous pipe heat loss
-      else if (settings.away_mode_active || (settings.away_mode_enabled && (!settings.away_mode_until || now < settings.away_mode_until))) {
+      // Resume normal circulation 1 hour before scheduled return so hot water is ready at the tap.
+      else if (
+        (settings.away_mode_active || (settings.away_mode_enabled && (!settings.away_mode_until || now < settings.away_mode_until))) &&
+        !(settings.away_mode_until > 0 && now >= settings.away_mode_until - 3600000)
+      ) {
         targetState = 'OFF';
         reason = '🧳 Poissaolotila: LKV-kierto pysäytetty energiansäästön vuoksi (putkihäviöiden esto)';
       }

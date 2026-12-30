@@ -2102,23 +2102,39 @@ router.get('/billing/month', (req, res) => {
 
 /**
  * GET /api/away & POST /api/away
- * One-tap Away / Vacation Mode: lowers indoor temp target, drops DHW to min, pauses DHW circ pump, locks Sauna.
+ * One-tap Away / Vacation Mode with exact return date/time and automatic pre-heating before return:
+ * lowers indoor temp target, drops DHW to min, pauses DHW circ pump, locks Sauna.
  */
+function buildAwayPayload(s) {
+  const now = Date.now();
+  const untilMs = Number(s.away_mode_until) || 0;
+  const active = Boolean(s.away_mode_enabled) && (!untilMs || now < untilMs);
+  const drop = Number(s.away_mode_temp_drop_c ?? 2.0);
+  const preheatHours = Number(s.away_mode_preheat_hours ?? 6);
+  const preheatStartsAt = active && untilMs > 0 && preheatHours > 0
+    ? untilMs - preheatHours * 3600000
+    : null;
+  const preheating = Boolean(active && preheatStartsAt != null && now >= preheatStartsAt);
+  const baseTarget = Number(s.indoor_target_temp_c ?? 21.3);
+
+  return {
+    ok: true,
+    active,
+    preheating,
+    until: active && untilMs > 0 ? untilMs : null,
+    preheatHours,
+    preheatStartsAt,
+    tempDropC: drop,
+    baseIndoorTargetC: baseTarget,
+    effectiveIndoorTargetC: active && !preheating
+      ? Math.max(17.5, baseTarget - drop)
+      : baseTarget,
+  };
+}
+
 router.get('/away', (req, res) => {
   try {
-    const s = getApcSettings();
-    const now = Date.now();
-    const active = Boolean(s.away_mode_enabled) && (!s.away_mode_until || now < s.away_mode_until);
-    res.json({
-      ok: true,
-      active,
-      until: active && s.away_mode_until > 0 ? s.away_mode_until : null,
-      tempDropC: Number(s.away_mode_temp_drop_c ?? 2.0),
-      baseIndoorTargetC: Number(s.indoor_target_temp_c ?? 21.3),
-      effectiveIndoorTargetC: active
-        ? Math.max(17.5, Number(s.indoor_target_temp_c ?? 21.3) - Number(s.away_mode_temp_drop_c ?? 2.0))
-        : Number(s.indoor_target_temp_c ?? 21.3),
-    });
+    res.json(buildAwayPayload(getApcSettings()));
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -2126,36 +2142,46 @@ router.get('/away', (req, res) => {
 
 router.post('/away', requireAdmin, async (req, res) => {
   try {
-    const { enabled, days, until, tempDropC } = req.body || {};
+    const { enabled, days, until, tempDropC, preheatHours } = req.body || {};
     const turnOn = Boolean(enabled);
+    const current = getApcSettings();
     const drop = tempDropC != null && isFinite(Number(tempDropC))
       ? Math.max(0.5, Math.min(5.0, Number(tempDropC)))
-      : Number(getApcSettings().away_mode_temp_drop_c ?? 2.0);
+      : Number(current.away_mode_temp_drop_c ?? 2.0);
+    const preheat = preheatHours != null && isFinite(Number(preheatHours))
+      ? Math.max(0, Math.min(24, Number(preheatHours)))
+      : Number(current.away_mode_preheat_hours ?? 6);
 
     if (turnOn) {
       let untilMs = 0;
-      if (until && Number(until) > Date.now()) {
-        untilMs = Number(until);
+      if (until != null && until !== '' && until !== 0) {
+        const parsed = typeof until === 'number' ? until : Date.parse(String(until));
+        if (!isFinite(parsed) || parsed <= Date.now()) {
+          return res.status(400).json({ error: 'Paluuajan täytyy olla tulevaisuudessa.' });
+        }
+        untilMs = parsed;
       } else if (days && Number(days) > 0) {
         untilMs = Date.now() + Number(days) * 86400000;
       }
       updateApcSetting('away_mode_enabled', '1');
       updateApcSetting('away_mode_until', String(untilMs));
       updateApcSetting('away_mode_temp_drop_c', String(drop));
+      updateApcSetting('away_mode_preheat_hours', String(preheat));
 
       const untilTxt = untilMs > 0
         ? new Date(untilMs).toLocaleDateString('fi-FI', { weekday: 'short', day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' })
         : 'toistaiseksi';
+      const preheatTxt = untilMs > 0 && preheat > 0 ? ` · esilämmitys ${preheat} h ennen paluuta` : '';
       insertApcLog({
-        action: '🧳 Poissaolotila aktivoitu',
-        reason: `Sisälämpö -${drop.toFixed(1)} °C, LKV minimiin (44 °C), LKV-kierto pois, sauna lukittu (${untilTxt}).`,
+        action: '🧳 Lomatila aktivoitu',
+        reason: `Sisälämpö -${drop.toFixed(1)} °C, LKV minimiin (44 °C), LKV-kierto pois, sauna lukittu (paluu: ${untilTxt}${preheatTxt}).`,
         directive: 'SETBACK',
       });
     } else {
       updateApcSetting('away_mode_enabled', '0');
       updateApcSetting('away_mode_until', '0');
       insertApcLog({
-        action: '🏠 Poissaolotila sammutettu',
+        action: '🏠 Lomatila sammutettu',
         reason: 'Palattu normaaleihin lämpötavoitteisiin, LKV-kiertoon ja saunan hallintaan.',
         directive: 'NORMAL',
       });
@@ -2164,18 +2190,7 @@ router.post('/away', requireAdmin, async (req, res) => {
     // Trigger immediate APC re-evaluation (updates VILP + DHW pump)
     apcService.evaluate().catch(() => {});
 
-    const s = getApcSettings();
-    const active = Boolean(s.away_mode_enabled) && (!s.away_mode_until || Date.now() < s.away_mode_until);
-    res.json({
-      ok: true,
-      active,
-      until: active && s.away_mode_until > 0 ? s.away_mode_until : null,
-      tempDropC: Number(s.away_mode_temp_drop_c ?? 2.0),
-      baseIndoorTargetC: Number(s.indoor_target_temp_c ?? 21.3),
-      effectiveIndoorTargetC: active
-        ? Math.max(17.5, Number(s.indoor_target_temp_c ?? 21.3) - Number(s.away_mode_temp_drop_c ?? 2.0))
-        : Number(s.indoor_target_temp_c ?? 21.3),
-    });
+    res.json(buildAwayPayload(getApcSettings()));
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

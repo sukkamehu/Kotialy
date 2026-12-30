@@ -112,7 +112,14 @@ class ApcService {
         });
       }
       const awayDrop = Number(rawSettings.away_mode_temp_drop_c ?? 2.0);
-      const settings = awayActive
+      const awayPreheatHours = Number(rawSettings.away_mode_preheat_hours ?? 6);
+      const awayPreheating = Boolean(
+        awayActive &&
+        rawSettings.away_mode_until > 0 &&
+        awayPreheatHours > 0 &&
+        now >= rawSettings.away_mode_until - awayPreheatHours * 3600000
+      );
+      const settings = awayActive && !awayPreheating
         ? {
             ...rawSettings,
             indoor_target_temp_c: Math.max(17.5, (rawSettings.indoor_target_temp_c ?? 21.3) - awayDrop),
@@ -120,8 +127,9 @@ class ApcService {
             dhw_boost_target_c: rawSettings.dhw_min_c || 44,
             dhw_normal_target_c: rawSettings.dhw_min_c || 44,
             away_mode_active: true,
+            away_preheating: false,
           }
-        : { ...rawSettings, away_mode_active: false };
+        : { ...rawSettings, away_mode_active: awayActive, away_preheating: awayPreheating };
       const { bufferTemp, dhwTemp, outsideTemp, compressorFreq, heatpumpState, threeWayValve, alakertaTemp, ylakertaTemp, indoorTemp } = this.getCurrentSensors();
 
       // Get 24-36h window of prices

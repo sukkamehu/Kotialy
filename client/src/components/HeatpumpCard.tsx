@@ -2,9 +2,10 @@ import { useState } from 'react';
 import type { HeishamonState } from '../types/heishamon';
 import { numVal } from '../types/heishamon';
 import { useCommand } from '../hooks/useCommand';
-import { SegmentedControl, ToggleRow } from './SegmentedControl';
+import { SegmentedControl } from './SegmentedControl';
 import { ConfirmModal } from './ConfirmModal';
 import { CompensationCurveChart } from './CompensationCurveChart';
+import { AwayModeCard } from './AwayModeCard';
 
 const ALL_OPERATING_MODES = [
   { value: 0, label: 'Lämmitys' },
@@ -198,7 +199,6 @@ export function HeatpumpCard({ state, onOpenTrend, readOnly = false }: HeatpumpC
 
   const operatingMode = numVal(state, 'main/Operating_Mode_State');
   const powerfulTime = numVal(state, 'main/Powerful_Mode_Time');
-  const holidayOn = (numVal(state, 'main/Holiday_Mode_State') ?? 0) > 0;
 
   // 3-way valve (PAW-3WYVLV4HW) state
   const valveVal = state['main/ThreeWay_Valve_State']?.value;
@@ -543,18 +543,7 @@ export function HeatpumpCard({ state, onOpenTrend, readOnly = false }: HeatpumpC
           idPrefix="btn-powerful"
         />
 
-        <ToggleRow
-          label="🏖️ Lomatila"
-          description="Poissaoloasetus — säästää energiaa"
-          on={holidayOn}
-          onToggle={() => send('commands/SetHolidayMode', holidayOn ? 0 : 1,
-            holidayOn ? 'Lomatila pois' : 'Lomatila päällä')}
-          pending={pending}
-          disabled={readOnly}
-          idPrefix="btn-holiday"
-          onLabel="● Päällä"
-          offLabel="○ Pois"
-        />
+        <AwayModeCard readOnly={readOnly} compact />
 
         {(error || success) && (
           <div className={`control-msg ${error ? 'error' : 'ok'}`}>

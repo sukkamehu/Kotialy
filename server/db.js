@@ -1034,6 +1034,7 @@ function getApcSettings() {
     away_mode_enabled: false,
     away_mode_until: 0,
     away_mode_temp_drop_c: 2.0,
+    away_mode_preheat_hours: 6,
   };
 
   for (const r of rows) {
@@ -1060,6 +1061,9 @@ function getApcSettings() {
     } else if (r.key === 'away_mode_temp_drop_c') {
       const n = Number(r.value);
       if (isFinite(n)) settings.away_mode_temp_drop_c = Math.max(0.5, Math.min(5.0, n));
+    } else if (r.key === 'away_mode_preheat_hours') {
+      const n = Number(r.value);
+      if (isFinite(n)) settings.away_mode_preheat_hours = Math.max(0, Math.min(24, n));
     } else if (r.key === 'floor_pump_anti_seize_enabled') {
       settings.floor_pump_anti_seize_enabled = r.value === '1' || r.value === 'true';
     } else if (r.key === 'floor_pump_summer_pulse_enabled') {
