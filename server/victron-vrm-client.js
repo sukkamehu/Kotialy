@@ -282,6 +282,30 @@ async function sync() {
   return getStatus();
 }
 
+function isSameTimezoneAsHelsinki(tz) {
+  if (!tz || tz === 'Europe/Helsinki') return true;
+  try {
+    const fmt = (zone, d) =>
+      new Intl.DateTimeFormat('en-GB', {
+        timeZone: zone,
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false,
+      }).format(d);
+    const winter = new Date(Date.UTC(2026, 0, 15, 12, 0));
+    const summer = new Date(Date.UTC(2026, 6, 15, 12, 0));
+    return (
+      fmt(tz, winter) === fmt('Europe/Helsinki', winter) &&
+      fmt(tz, summer) === fmt('Europe/Helsinki', summer)
+    );
+  } catch {
+    return false;
+  }
+}
+
 function getStatus() {
   const cfg = getConfig();
   return {
@@ -293,7 +317,7 @@ function getStatus() {
     siteName: state.siteName,
     identifier: state.identifier,
     timezone: state.timezone,
-    timezoneMismatch: Boolean(state.timezone && state.timezone !== 'Europe/Helsinki'),
+    timezoneMismatch: Boolean(state.timezone && !isSameTimezoneAsHelsinki(state.timezone)),
     lastFetchedAt: state.lastFetchedAt,
     lastError: state.lastError,
     overallStats: state.overallStats,
