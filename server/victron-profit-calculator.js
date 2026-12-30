@@ -127,14 +127,52 @@ function calculateDay(dateStr, openingInv = null) {
   const etaDis = Math.sqrt(optCfg.roundTripEfficiency || 0.88);
   const wearCentsKwh = optCfg.batteryWearCentsKwh ?? 1.5;
 
-  // Fetch 15-min Nord Pool prices covering previous night + this day
-  const prices = db.db
+  // Fetch 15-min Nord Pool prices covering previous night + this day,
+  // and fill any missing historical slots from herrfors_readings (exact 15-min VAT-0 spot price * 10 = EUR/MWh)
+  const priceWindowStart = start - 10 * 3600000;
+  const priceWindowEnd = effectiveEnd + 3600000;
+  const npPrices = db.db
     .prepare(
       `SELECT start_time, end_time, price FROM nordpool_prices
        WHERE start_time >= ? AND start_time <= ?
        ORDER BY start_time ASC`
     )
-    .all(start - 10 * 3600000, effectiveEnd + 3600000);
+    .all(priceWindowStart, priceWindowEnd);
+
+  let prices = npPrices;
+  const npInDay = npPrices.filter((p) => p.start_time >= start && p.start_time <= effectiveEnd).length;
+  if (npInDay < 24) {
+    const vatMult = 1 + (Number(costSettings.vat_percent) || 25.5) / 100;
+    const hfRows = db.db
+      .prepare(
+        `SELECT start_time, end_time, price, price_with_vat FROM herrfors_readings
+         WHERE start_time >= ? AND start_time <= ? AND (price IS NOT NULL OR price_with_vat IS NOT NULL)
+         ORDER BY start_time ASC`
+      )
+      .all(priceWindowStart, priceWindowEnd);
+
+    if (hfRows.length > 0) {
+      const merged = new Map();
+      for (const h of hfRows) {
+        const vat0Cents =
+          h.price != null && isFinite(Number(h.price))
+            ? Number(h.price)
+            : Number(h.price_with_vat) / vatMult;
+        if (isFinite(vat0Cents)) {
+          merged.set(h.start_time, {
+            start_time: h.start_time,
+            end_time: h.end_time || h.start_time + 900000,
+            price: vat0Cents * 10, // snt/kWh VAT 0% -> EUR/MWh
+          });
+        }
+      }
+      // Prefer official Nord Pool rows when both exist
+      for (const p of npPrices) {
+        merged.set(p.start_time, p);
+      }
+      prices = Array.from(merged.values()).sort((a, b) => a.start_time - b.start_time);
+    }
+  }
 
   const dayPrices = prices.filter((p) => p.start_time >= start && p.start_time <= effectiveEnd);
   const fallbackEurMwh =

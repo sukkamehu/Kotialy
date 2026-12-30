@@ -100,8 +100,8 @@ function upsertPrices(entries) {
 
 function pruneOldPrices() {
   if (!dbModule || !dbModule.db) return;
-  // Keep 7 days of history
-  const cutoff = Date.now() - 7 * 24 * 60 * 60 * 1000;
+  // Keep 365 days of history so profit/cost calculators always have exact 15-min Nord Pool prices
+  const cutoff = Date.now() - 365 * 24 * 60 * 60 * 1000;
   dbModule.db.exec(`DELETE FROM nordpool_prices WHERE start_time < ${cutoff}`);
 }
 
