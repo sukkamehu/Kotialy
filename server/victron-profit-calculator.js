@@ -87,7 +87,7 @@ function getTariffForTimestamp(rawEurMwh, tsMs, costSettings, optCfg) {
 
   const spotVat0Cents = rawEurMwh / 10;
   const buyPriceCents = spotVat0Cents * vatMult + marginCents + transferCents;
-  const sellPriceCents = Math.max(0, spotVat0Cents - (optCfg.sellFeeCentsKwh ?? 0.25));
+  const sellPriceCents = Math.max(0, spotVat0Cents - (optCfg.sellFeeCentsKwh ?? 0.35));
 
   return { buyPriceCents, sellPriceCents, spotVat0Cents, transferCents, isNight };
 }

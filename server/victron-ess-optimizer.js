@@ -32,7 +32,7 @@ const DEFAULT_CONFIG = {
   maxFeedInPowerW: 3500,
   roundTripEfficiency: 0.80, // Measured 12d MultiPlus-II + LiFePO4 AC->DC->AC efficiency (~79.4%)
   batteryWearCentsKwh: 1.2,
-  sellFeeCentsKwh: 0.25,
+  sellFeeCentsKwh: 0.35, // Oy Herrfors Ab Mikrotuotanto 15 min margin (-0.350 snt/kWh, VAT 0%)
   minDischargeSpotCents: 5.5, // Minimum VAT-inc spot price (snt/kWh) before discharging battery for self-consumption
   minFeedInSpotCents: 12.0, // Minimum VAT-0 spot price (snt/kWh) before exporting to grid
   nightStartHour: 22,
