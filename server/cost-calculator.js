@@ -332,7 +332,7 @@ function getCombinedSavingsSummary() {
     vSettings.total_system_investment_eur !== '';
   const totalInvestmentEur = hasSavedTotalInv
     ? Math.max(0, Number(vSettings.total_system_investment_eur) || 0)
-    : 15000;
+    : 12000;
 
   // All-time VILP savings directly from daily_costs table
   const vilpAllRow = db.db
