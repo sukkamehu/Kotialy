@@ -40,10 +40,10 @@ const SHOPPING_ITEMS: ShoppingItem[] = [
   },
   {
     id: 'vedirect',
-    name: 'Victron VE.Direct -kaapelit',
-    spec: '1,8 m tai 3 m — kytketään molemmista MPPT-säätimistä Cerbo GX:ään (DVCC-synkronointi & VRM/Kotiäly).',
-    qty: '2 kpl',
-    priceRange: '~35 €',
+    name: 'Victron VE.Direct + VE.Direct→USB -kaapelit (MultiPlus-II GX)',
+    spec: 'MultiPlus-II GX:ssä on 1× VE.Direct-portti → 1. MPPT siihen VE.Direct-kaapelilla (~18 €) ja 2. MPPT USB-porttiin VE.Direct→USB-kaapelilla (~28 €). Jos EM540 vie USB-portin, lisää tavallinen USB-hubi.',
+    qty: '1 + 1 kpl',
+    priceRange: '~45 – 55 €',
     source: 'NKON.nl',
     category: 'victron',
   },
@@ -316,12 +316,12 @@ export const SolarPlanPage: React.FC = () => {
             <text x="412" y="338" fill="#cbd5e1" fontSize="11">Ryhmä A (10 kpl · 5S2P) · Max 70 A (~3,7 kW @ 48 V)</text>
             <text x="412" y="355" fill="#94a3b8" fontSize="10.5">Lähtö: 25 mm² kaapeli + 80 A MEGA-sulake</text>
 
-            {/* Cerbo GX oikealla */}
-            <rect x="752" y="296" width="152" height="72" rx="12" fill="#1e293b" stroke="#c084fc" strokeWidth="1.4" />
-            <text x="828" y="320" textAnchor="middle" fill="#d8b4fe" fontSize="12.5" fontWeight="700">🧠 Cerbo GX</text>
-            <text x="828" y="338" textAnchor="middle" fill="#cbd5e1" fontSize="10.5">2× VE.Direct (MPPT)</text>
-            <text x="828" y="354" textAnchor="middle" fill="#94a3b8" fontSize="10">DVCC + Kotiäly ESS</text>
-            <line x1="728" y1="332" x2="750" y2="332" stroke="#c084fc" strokeDasharray="3 3" strokeWidth="1.8" />
+            {/* MultiPlus-II GX oikealla */}
+            <rect x="742" y="296" width="162" height="72" rx="12" fill="#1e293b" stroke="#c084fc" strokeWidth="1.4" />
+            <text x="823" y="318" textAnchor="middle" fill="#d8b4fe" fontSize="12" fontWeight="700">🧠 MultiPlus-II GX</text>
+            <text x="823" y="336" textAnchor="middle" fill="#cbd5e1" fontSize="10">1× VE.Direct + 1× VE.Direct→USB</text>
+            <text x="823" y="352" textAnchor="middle" fill="#94a3b8" fontSize="10">Sisäinen GX · DVCC + Kotiäly</text>
+            <line x1="728" y1="332" x2="742" y2="332" stroke="#c084fc" strokeDasharray="3 3" strokeWidth="1.8" />
 
             {/* MPPT -> 48V DC-KISKO */}
             <line x1="210" y1="368" x2="210" y2="412" stroke="#38bdf8" strokeWidth="3" markerEnd="url(#arr-cyan)" />
@@ -539,7 +539,7 @@ export const SolarPlanPage: React.FC = () => {
               <strong style={{ color: '#7dd3fc' }}>Tarkista katon vapaa tila:</strong> 8 × 2 pystyasennus vaatii <strong>9,21 m × 3,54 m</strong>. Ota Full Black -paneelit + mustat kiskot.
             </li>
             <li>
-              <strong style={{ color: '#4ade80' }}>Kun akku on 100 % täynnä:</strong> Cerbo GX aktivoi <em>Feed-in excess DC-coupled PV</em> → myy ylimäärän verkkoon (max 16 A / 3,7 kW). Miinustunneilla Kotiäly kuristaa myynnin 0 W:iin.
+              <strong style={{ color: '#4ade80' }}>Kun akku on 100 % täynnä:</strong> MultiPlus-II GX aktivoi <em>Feed-in excess DC-coupled PV</em> → myy ylimäärän verkkoon (max 16 A / 3,7 kW). Miinustunneilla Kotiäly kuristaa myynnin 0 W:iin.
             </li>
           </ul>
         </div>
